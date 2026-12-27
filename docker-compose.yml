@@ -1,5 +1,62 @@
 services:
+  db:
+    image: postgis/postgis:16-3.7
+    container_name: dide-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-dide_db}
+      POSTGRES_USER: ${PGUSER:-dide}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set PGPASSWORD in .env before starting Docker Compose}
+    ports:
+      - "127.0.0.1:${PGHOST_PORT:-5432}:5432"
+    volumes:
+      - dide-db-data:/var/lib/postgresql/data
+      - ./docs/initial_setup/1_database_tables.sql:/docker-entrypoint-initdb.d/01-dide-schema.sql:ro
+      - ./docs/initial_setup/5_performance_indexes.sql:/docker-entrypoint-initdb.d/02-performance-indexes.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dide-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 3000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      PGHOST: db
+      PGPORT: 5432
+      PGUSER: ${PGUSER:-dide}
+      PGPASSWORD: ${PGPASSWORD:?Set PGPASSWORD in .env before starting Docker Compose}
+      PGDATABASE: ${PGDATABASE:-dide_db}
+      OSRM_AUTOSTART: "false"
+      OSRM_CAR_URL: ${OSRM_CAR_URL:-http://osrm-car:5000}
+      OSRM_BIKE_URL: ${OSRM_BIKE_URL:-http://osrm-bike:5000}
+      OSRM_FOOT_URL: ${OSRM_FOOT_URL:-http://osrm-foot:5000}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - dide-uploads:/app/public/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
   osrm-prepare:
+    profiles: ["routing"]
     image: ghcr.io/project-osrm/osrm-backend:latest
     container_name: dide-osrm-prepare
 
@@ -107,6 +164,7 @@ services:
         done
 
   osrm-car:
+    profiles: ["routing"]
     image: ghcr.io/project-osrm/osrm-backend:latest
     container_name: dide-osrm-car
     restart: unless-stopped
@@ -144,6 +202,7 @@ services:
       - "127.0.0.1:5001:5000"
 
   osrm-bike:
+    profiles: ["routing"]
     image: ghcr.io/project-osrm/osrm-backend:latest
     container_name: dide-osrm-bike
     restart: unless-stopped
@@ -181,6 +240,7 @@ services:
       - "127.0.0.1:5002:5000"
 
   osrm-foot:
+    profiles: ["routing"]
     image: ghcr.io/project-osrm/osrm-backend:latest
     container_name: dide-osrm-foot
     restart: unless-stopped
@@ -216,3 +276,6 @@ services:
         done
     ports:
       - "127.0.0.1:5003:5000"
+volumes:
+  dide-db-data:
+  dide-uploads:

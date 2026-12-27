@@ -8,13 +8,15 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "generate-2fa": "node generate-2fa-secret.js",
-    "test": "echo \"No tests specified\" && exit 0",
+    "test": "node --test tests/*.test.js",
     "pw:install": "playwright install",
     "mobile:ios": "node scripts/mobile-run.js --platform=ios --url=http://localhost:3000",
     "mobile:android": "node scripts/mobile-run.js --platform=android --url=http://localhost:3000",
     "dev:ios": "npm-run-all -p dev mobile:ios",
     "dev:android": "npm-run-all -p dev mobile:android",
-    "dev:both": "npm-run-all -p dev mobile:ios mobile:android"
+    "dev:both": "npm-run-all -p dev mobile:ios mobile:android",
+    "check": "node --check index.js && node --check src/health.js && node --check scripts/smoke-test.js",
+    "smoke": "node scripts/smoke-test.js"
   },
   "keywords": [],
   "author": "",

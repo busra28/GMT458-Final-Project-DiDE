@@ -1,630 +1,282 @@
-<<<<<<< HEAD
-# DiDe
+# DiDE – GMT458 Web GIS Final Project
 
-<div align="center">
+**Extending an Openly Available Geospatial Project**  
+Course: GMT458 – Web GIS  
+Student: `[Your full name]`  
+Student number: `[Your student number]`  
+Student repository: `https://github.com/busra28/GMT458-Final-Project-DiDE`  
+Upstream project: `https://github.com/banbar/GMT458-Final-Project-DiDE`
 
-![DiDe Logo](https://img.shields.io/badge/DiDe-Location--Based%20Reporting%20Platform-blue?style=for-the-badge)
-
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](https://www.gnu.org/licenses/gpl-3.0)
-[![Node.js](https://img.shields.io/badge/Node.js-22+-339933?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13+-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Bootstrap](https://img.shields.io/badge/Bootstrap-5.x-7952B3?style=for-the-badge&logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
-
-**An open-source, location-based event reporting and monitoring platform built on PostgreSQL/PostGIS. Users submit reports via web or mobile, and administrators track and manage them through an interactive map interface.**
-
-[Features](#features) •
-[Quick Start (Localhost)](#quick-start--localhost) •
-[Production Deployment (Ubuntu)](#production-deployment--ubuntu-server) •
-[Data Integration](#data-integration--case-study) •
-[WFS Service](#wfs-service-setup) •
-[Environment Variables](#environment-variables)
-
-</div>
-
-
----
----
-
-## Table of Contents
-
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [System Requirements](#system-requirements)
-- [Environment Variables](#environment-variables)
-- [Quick Start (Localhost)](#quick-start--localhost)
-- [Adding Supervisors and Users](#adding-supervisors-and-users)
-- [Production Deployment (Ubuntu Server)](#production-deployment--ubuntu-server)
-- [Data Integration (Case Study)](#data-integration--case-study)
-- [WFS Service Setup](#wfs-service-setup)
-- [Security](#security)
-- [Project Structure](#project-structure)
+> **Submission note:** This README is the final report required by the assignment. Replace every square-bracket placeholder and add your genuine test results and screenshots before submission. The repository must contain the screenshots under `images/ss/`.
 
 ---
 
-## Features
+## 1. Project overview and baseline
 
-**Map-Based Event Management** — Interactive map using Leaflet.js, report submission by clicking on the map or using live location, marker clustering.
+Digital Detectives of Environment (DiDE) is a participatory Web GIS framework. The upstream project supports citizen-facing public information, expert data collection, supervisor administration, public/restricted event types, PostGIS line and polygon layers, batch point imports, multimedia attachments, and role-based data export.
 
-**Multimedia Support** — Photo/video upload, direct camera capture, video recording, lightbox preview.
+The source project uses Node.js and Express on the server side, PostgreSQL/PostGIS for spatial data, and a browser-based mapping interface. This extension keeps the existing application architecture and focuses on spatial query performance, operational health checks, reproducible container packaging, and automated verification.
 
-**Voice Input** — Voice descriptions using the Web Speech API.
+## 2. Contribution and rationale
 
-**Role-Based Access Control** — User (submit reports), Supervisor (manage all reports, event types, users, and existing data integration).
+### 2.1 Contribution selected
 
-**Filtering & Export** — Filter by date range, event type, user, email domain; GeoJSON export.
+The contribution is a **performance and deployment-readiness improvement** built around the existing spatial event workflow:
 
-**Multi-Language Support** — Dynamic language system (default language configurable via `.env`; TR, EN, IT and more can be added).
+1. **Targeted PostGIS indexing.** A GiST expression index is added on `(geom::geography)` because the existing `/api/nearby/records` endpoint uses `ST_DWithin(o.geom::geography, ...)`. Supporting indexes are also added for the active-event feed and the latest-event-by-creator lookup.
+2. **Operational health endpoints.** `/health/live` reports whether the Node.js process is alive. `/health/ready` checks PostgreSQL and the PostGIS extension and returns HTTP 503 if the service is not ready. The existing `/health` endpoint is preserved for compatibility.
+3. **Repeatable Docker deployment.** A Node.js Docker image and Docker Compose stack are added. Compose starts a PostGIS database, waits for its health check, starts the DiDE application, and persists uploaded media and database files in named volumes. The existing OSRM services remain available through the optional `routing` profile.
+4. **Automated verification and delivery.** Node.js tests, syntax checks, a Docker build, a GitHub Actions workflow, and a JMeter test plan are included.
 
-**Existing Data Integration** — Display existing geographic data from PostgreSQL (buildings, roads, etc.) on the map as Public or Private layers.
+### 2.2 Why this extension is relevant
 
-**Aggregation Layer** — Hexagonal grid-based region selection and region-based event management.
+DiDE is a spatial reporting system: map-based discovery and nearby-event workflows depend on efficient spatial filtering. The nearby-record query converts point geometry to geography and applies a distance predicate. An index on the uncast geometry expression does not necessarily provide an index matching that cast expression; therefore, the added GiST expression index is designed for the expression used by the query itself. Indexes are not guaranteed to improve every workload: query selectivity, table size, data distribution, write overhead, and PostgreSQL's query planner all matter. The improvement must therefore be evaluated on identical data and hardware rather than assumed.
 
-**Raster Layer Support** — Display GeoTIFF files as background layers on the map.
+The additional health endpoints support reliable container orchestration. Liveness and readiness are different operational questions: a process may be running while the spatial database is unavailable. Readiness therefore checks both the database and PostGIS before the service is considered ready.
 
-**Security** — JWT tokens, 2FA/TOTP, email verification, bcrypt password hashing, XSS and SQL injection protection.
+### 2.3 Research basis (Scopus-indexed literature)
 
----
+Nguyen (2009) evaluates indexed and unindexed spatial queries in PostGIS and reports that the performance difference becomes more pronounced as spatial table size increases. This supports investigating GiST indexing for the nearby-event query.
 
-## Tech Stack
+Ilba (2021) studies spatial query processing in PostgreSQL/PostGIS and other spatial databases. The paper uses spatial indexing as an initial filtering stage before exact spatial relationship operations, supporting the principle of reducing the candidate set before more expensive spatial calculations.
 
-| Category | Technology |
-|----------|-----------|
-| Backend | Node.js, Express.js |
-| Database | PostgreSQL + PostGIS |
-| Authentication | JWT, bcrypt, Speakeasy (TOTP) |
-| Frontend | Vanilla JavaScript, Bootstrap 5, Leaflet.js |
-| Email | Nodemailer |
-| File Handling | Multer |
+These studies motivate the selected work; they do not guarantee a particular speed-up for this project. The measured result must be reported from the local experiment.
 
----
+## 3. Implementation details
 
-## System Requirements
+### 3.1 Database indexes
 
-### For Localhost (Local Development)
+The idempotent migration is `docs/initial_setup/5_performance_indexes.sql`:
 
-- **Node.js** v18 or higher (v22+ recommended)
-- **PostgreSQL** v13 or higher + **PostGIS** extension
-- **npm**
-- **pgAdmin 4** — Required for running SQL queries on your local machine. Download from [pgadmin.org](https://www.pgadmin.org/download/).
-- **OS:** Windows, Linux, or macOS
+| Index | Intended workload |
+|---|---|
+| `event_geom_geography_gix` | GiST expression index for the geography expression used by `ST_DWithin` in `/api/nearby/records`. |
+| `event_active_id_idx` | Active-event filtering and descending `event_id` ordering used by the map feed. |
+| `event_created_by_created_at_idx` | Lookup of the latest event submitted by a given creator. |
 
-> **Note for localhost users:** All SQL operations in this guide (creating databases, running table scripts, adding data) are performed through the **pgAdmin 4** graphical interface. Instructions below describe exactly where to click in pgAdmin 4.
+The upstream code already creates a GiST index on `event.geom` for geometry-based grid operations. The new geography expression index is additional and specifically targets the cast expression used by the nearby-distance query.
 
-### For Production (Ubuntu Server)
-
-- **Ubuntu** 22.04 or 24.04 LTS
-- **A registered domain name** — Required to obtain an SSL certificate. Without a domain, HTTPS/SSL cannot be configured.
-- All other dependencies (Node.js, PostgreSQL, Nginx, etc.) are installed automatically by the setup script.
-
-> **Note for production users:** All SQL operations on Ubuntu Server are performed through the **terminal** (psql command-line tool). There is no graphical interface on the server.
-
-#### PostgreSQL Installation (Localhost only)
-
-**Linux (Ubuntu/Debian):**
-```bash
-sudo apt update
-sudo apt install postgresql postgresql-contrib postgis
-sudo systemctl start postgresql
-sudo systemctl enable postgresql
-```
-
-**macOS:**
-```bash
-brew install postgresql postgis
-brew services start postgresql
-```
-
-**Windows:** Download and install from [postgresql.org](https://www.postgresql.org/download/windows/). Install PostGIS via Stack Builder.
-
-#### pgAdmin 4 Installation (Localhost only)
-
-Download and install pgAdmin 4 from [pgadmin.org/download](https://www.pgadmin.org/download/). It is available for Windows, macOS, and Linux.
-
-After installation, open pgAdmin 4 and connect to your local PostgreSQL server:
-1. In the left panel, right-click **Servers** → **Register** → **Server**
-2. Under the **General** tab, give it a name (e.g. `Local`)
-3. Under the **Connection** tab: Host = `127.0.0.1`, Port = `5432`, Username = `postgres`
-4. Enter your PostgreSQL password and click **Save**
-
----
-
-## Environment Variables
-
-Create a `.env` file in the project root directory. Parameters marked as **hardcoded** do not need to be added to `.env` — they are set automatically in the application code.
-
-```env
-# ── SERVER ──
-PORT=3000                                          # Port the application runs on
-                                                   # Example: PORT=3000
-CORS_ORIGIN=http://localhost:3000                  # Comma-separated list of allowed frontend origins
-                                                   # Example (production): CORS_ORIGIN=https://yourdomain.com
-
-# ── POSTGRESQL DATABASE ──
-PGUSER=postgres                                    # PostgreSQL username
-PGPASSWORD=your_password                           # Enter your PostgreSQL password
-PGDATABASE=dide_db                                 # Enter your Name of the database
-PGPOOL_MAX=150                                     # Max number of DB connections in the pool
-                                                   
-
-# ── JWT SECURITY ──
-JWT_SECRET=dev-secret                              # Secret key used to sign JWT tokens — must be a long random string in production
-                                                   #You can write whatever you want in this section, but write something that's not easily guessable.
-                                                   # Example: JWT_SECRET=xK9#mP2$qL8vRn5wYz
-# ── EMAIL VERIFICATION ──
-VERIFY_EMAIL_TEXT=terms_conditions.html            # HTML file displayed during email verification
-                                                   # Example: VERIFY_EMAIL_TEXT=terms_conditions.html
-# ── SMTP EMAIL ──
-SMTP_HOST=smtp.gmail.com                           # SMTP server hostname
-SMTP_PORT=587                                      
-SMTP_USER=your@gmail.com                           # Enter Sender email address
-SMTP_PASS=app_password                             # SMTP password or Gmail App Password  Example: SMTP_PASS=abcdefghijklmnop
-SMTP_FROM_NAME=DiDe                                # Display name shown in the From field of outgoing emails
-SMTP_FROM_EMAIL=your@gmail.com                     # Enter the same Sender email address
-                                                  
-# ── SITE SETTINGS ──
-SITE_TITLE=DiDe                                    # Browser tab title and page heading
-SITE_LOGO_URL=/DiDe-Logo.png                       # Path to the logo 
-
-# ── ALLOWED EMAIL DOMAINS FOR REGISTRATION ──
-ALLOWED_EMAIL_DOMAIN=                              # Semicolon-separated list of allowed email domains; leave empty to allow all
-                                                   # Example: ALLOWED_EMAIL_DOMAIN=hacettepe.edu.tr;gmail.com
-# ── MAP SETTINGS ──
-MAP_INITIAL_LAT=45.4642                            # Map center latitude on first load for Milano (45.4642)
-MAP_INITIAL_LNG=9.1900                             # Map center longitude on first load for Milano (9.1900)
-MAP_INITIAL_ZOOM=12                                # Initial zoom level (1 = world, 12= Campus, 18 = street level)
-
-# ── LANGUAGE SETTING ──
-DEFAULT_LANG=IT                                    # Default UI language; must match a file name in the i18n/ folder  
-                                                   # Example: TR, IT
-# ── CASE STUDY (RASTER LAYER) ──
-CASE_STUDY=Milano                                  # Folder name under case_study/; TIF files are read from case_study/<CASE_STUDY>/raw_data/Raster/
-                                                   # Example: CASE_STUDY=Ankara  → reads from case_study/Ankara/raw_data/Raster/
-# ── GIS / AGGREGATION SETTINGS ──
-AGGREGATION_LAYER=                                 # PostGIS table name for the aggregation/hexagonal grid layer; leave empty to disable
-                                                   # Example: AGGREGATION_LAYER=h3_milan
-Display_Attribute=                                 # Column(s) shown in the aggregation grid info popup (semicolon-separated)
-                                                   # Example: Display_Attribute=h3_index;district_name
-
-# ── QFIELD SYNC ──
-QFIELD_SYNC_ROOT=                                  # Absolute path to the QField sync folder; leave empty to disable
-                                                   # Example: QFIELD_SYNC_ROOT=/var/www/dide/qfield-sync
-
-                                                   
-# Restrict GNSS? False: Data input by clicking on the map is okay.
-restrictGNSS=False
-
-OPEN_DATA=False
-LICENSE_CITIZEN=citizen_license.txt
-LICENSE_EXPERT=expert_license.txt
-LICENSE_SUPERVISOR=expert_license.txt
-
-EMAIL_ENCRYPTION_KEY=cbd22be5476baa21cd11402858bfdde4699d022d90ad83b9246f5f9936fd341e
-
-# ? (EVENT_TYPE_VALIDITY_UNITS=days;months;seconds)
-EVENT_TYPE_VALIDITY_UNITS=seconds
-```
-
-> **For Gmail users:** Enable 2-Step Verification in your Google Account, then generate an App Password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) and use it as `SMTP_PASS`.
-
----
-
-## Quick Start — Localhost
-
-Follow these steps in order to clone the project and run it on your local machine.
-
-### Step 1: Clone the Repository
+For an existing database, apply the migration once:
 
 ```bash
-git clone https://github.com/Digital-Detectives-of-Environment/DiDe-Web.git
-cd DiDe-Web/
+psql "$DATABASE_URL" -f docs/initial_setup/5_performance_indexes.sql
 ```
 
-### Step 2: Install NPM Packages
+For the Docker database, the migration runs automatically on the first initialization of the database volume. If the volume already existed before this file was added, run it manually:
 
 ```bash
-npm install
+docker compose exec -T db psql -U dide -d dide_db -f /docker-entrypoint-initdb.d/02-performance-indexes.sql
 ```
 
-### Step 3: Create the Database and Core Tables (pgAdmin 4)
+### 3.2 Health checks
 
-All database operations on localhost are done through **pgAdmin 4**.
+- `GET /health/live` – process liveness; does not require a database connection.
+- `GET /health/ready` – database and PostGIS readiness; returns HTTP 200 when ready, HTTP 503 otherwise.
+- `GET /health` – original upstream compatibility endpoint.
 
-**3a — Create the database:**
-1. Open pgAdmin 4 and connect to your local server
-2. In the left panel, right-click **Databases** → **Create** → **Database**
-3. Enter `dide_db` as the database name and click **Save**
+The Docker Compose health check uses `/health/ready`, so the application is not marked healthy merely because the Node.js process has started.
 
+## 4. Performance evaluation with Apache JMeter
 
-**3b — Create the core tables:**
-1. In pgAdmin 4, with `dide_db` selected, open the **Query Tool**
-2. Click **File** → **Open File** in the Query Tool toolbar
-3. Navigate to `docs/initial_setup/1_database_tables.sql` and open it
-4. Click **▶ Execute** (or press `F5`) to run the script
+The assignment requests JMeter. The test plan is supplied at `performance/jmeter/dide-public-read-load-test.jmx`.
 
-This creates the `users`, `event_type`, and `event` tables.
+### 4.1 Test scope
 
-### Step 4: Create the `.env` File
+The plan exercises the following HTTP GET endpoints:
 
-Create a `.env` file in the project root directory. For all parameters and their descriptions, see the [Environment Variables](#environment-variables) section above.
+- `/health/ready` – database/PostGIS readiness;
+- `/api/config` – application configuration;
+- `/api/public/event_types` – public event-type retrieval;
+- `/api/events_all` – map event retrieval available to anonymous visitors under the upstream default configuration.
 
-### Step 5: Start the Application
+The JMX file includes a small default test (5 virtual users, 10-second ramp-up, 10 loops). Start with this low load, verify that the computer remains responsive, and only then repeat with additional user counts. Do not send load tests to a public service without permission.
+
+### 4.2 Reproducible execution
+
+With the application running at `http://localhost:3000`, execute:
 
 ```bash
-npm start
+jmeter -n -t performance/jmeter/dide-public-read-load-test.jmx \
+  -Jhost=localhost -Jport=3000 -Jthreads=5 -Jramp=10 -Jloops=10 \
+  -l performance/results/jmeter-baseline.jtl \
+  -e -o performance/results/jmeter-baseline-html
 ```
 
-Open your browser and navigate to `http://localhost:3000`. The system will be up and running.
+Repeat with carefully selected load levels (for example 10 and 20 users) and store each result separately. Record the date, CPU, RAM, operating system, browser if relevant, Docker/Node/PostgreSQL versions, thread count, ramp-up, loop count, total requests, error percentage, median response time, 90th/95th percentile, and throughput.
 
----
+### 4.3 Results
 
-## Adding Supervisors and Users
+**Complete this table after running JMeter. Do not leave invented or estimated values.**
 
-When the system is first installed, there are no users. Users and supervisors must be added manually.
+| Run | Virtual users | Ramp-up | Total requests | Error % | Median (ms) | p95 (ms) | Throughput (req/s) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
+| Run 2 | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
+| Run 3 | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
 
-### Adding Regular Users
+### 4.4 Spatial-index experiment
 
-**Method 1 — Via the Registration Screen:**
-Go to the site and click the **Sign Up** button to create a new user.
+The `performance/sql/` folder contains before/after SQL plans for the same nearby-event spatial query. For a meaningful experiment, use the same disposable database, data, query, configuration, and hardware. The optional synthetic-data generator creates 50,000 artificial points near Ankara; use it only in a disposable benchmark database and remove the generated records afterward. Compare `EXPLAIN (ANALYZE, BUFFERS)` output and execution time. PostgreSQL may correctly choose a sequential scan on a small or low-selectivity table, so the presence of an index alone is not proof that it was used.
 
-**Method 2 — Batch SQL Import:**
+**Measured spatial-query result:** `[insert the actual before/after result, or state that no measurable improvement was observed]`.
 
-*On localhost (pgAdmin 4):*
-1. Open pgAdmin 4 → select `dide_db` → open the **Query Tool**
-2. Click **File** → **Open File**, navigate to `docs/initial_setup/2_example_experts.sql`, and open it
-3. Click **▶ Execute** to run. This adds 8 test users (default password: `12345Aa`).
+## 5. Docker image and local reproducibility
 
-*On Ubuntu Server (terminal):*
-```bash
-sudo -u postgres psql -d dide_db -f "docs/initial_setup/2_example_experts.sql"
-```
+The root `Dockerfile` builds a Node.js 22 image and runs the application as the non-root `node` user. `docker-compose.yml` defines:
 
-**Method 3 — Manual SQL:**
+- `db`: PostgreSQL 16 with PostGIS 3.7 (`postgis/postgis:16-3.7`);
+- `app`: the DiDE web application;
+- named volumes for database persistence and uploaded media;
+- database and application health checks;
+- optional OSRM services under the `routing` profile.
 
-*On localhost (pgAdmin 4):*
-1. Open pgAdmin 4 → select `dide_db` → open the **Query Tool**
-2. Paste the SQL below and click **▶ Execute**:
-
-```sql
-INSERT INTO public.users (username, password_hash, role, email, email_verified, is_verified, is_active)
-VALUES (
-  'your_username',
-  crypt('YourPassword123.', gen_salt('bf', 10)),
-  'user',
-  'example@email.com',
-  true, true, true
-);
-```
-
-*On Ubuntu Server (terminal):*
-```bash
-sudo -u postgres psql -d dide_db -c "
-INSERT INTO public.users (username, password_hash, role, email, email_verified, is_verified, is_active)
-VALUES (
-  'your_username',
-  crypt('YourPassword123.', gen_salt('bf', 10)),
-  'user',
-  'example@email.com',
-  true, true, true
-);"
-```
-
-### Adding a Supervisor
-
-Supervisor accounts require **two-factor authentication (2FA)**, so the creation process is different:
-
-**Step 1 — Generate a 2FA secret code:**
-```bash
-node "docs/initial_setup/generate-2fa-secret.js"
-```
-Note down the BASE32 code from the output.
-
-**Step 2 — Add the supervisor to the database:**
-
-*On localhost (pgAdmin 4):*
-1. Open pgAdmin 4 → select `dide_db` → open the **Query Tool**
-2. Paste the SQL below (replace the placeholder values) and click **▶ Execute**:
-
-```sql
-INSERT INTO public.users (
-    username, password_hash, role, name, surname, email,
-    email_verified, is_verified, is_active,
-    two_factor_secret, two_factor_enabled
-) VALUES (
-    'supervisor_name',
-    crypt('StrongPassword123.', gen_salt('bf', 10)),
-    'supervisor',
-    'FirstName', 'LastName', 'supervisor@example.com',
-    TRUE, TRUE, TRUE,
-    'GENERATED_BASE32_CODE',
-    TRUE
-);
-```
-
-*On Ubuntu Server (terminal):*
-```bash
-sudo -u postgres psql -d dide_db -c "
-INSERT INTO public.users (
-    username, password_hash, role, name, surname, email,
-    email_verified, is_verified, is_active,
-    two_factor_secret, two_factor_enabled
-) VALUES (
-    'supervisor_name',
-    crypt('StrongPassword123.', gen_salt('bf', 10)),
-    'supervisor',
-    'FirstName', 'LastName', 'supervisor@example.com',
-    TRUE, TRUE, TRUE,
-    'GENERATED_BASE32_CODE',
-    TRUE
-);"
-```
-
-**Step 3 — Set up the Authenticator app:**
-Enter the BASE32 code into Google Authenticator or a similar app on the supervisor's phone. A 6-digit verification code from this app will be required during login.
-
-For detailed examples, see the `4_adding_a_supervisor.sql` explanation in [docs/README.md](docs/README.md).
-
----
-
-## Production Deployment — Ubuntu Server
-
-Follow these steps to deploy DiDe in a production environment on Ubuntu 22.04/24.04 LTS.
-
-### 1. Connect to the Server
+### 5.1 Start locally
 
 ```bash
-ssh -i your-key.pem ubuntu@SERVER_IP
+cp .env.example .env
+# Open .env and replace development-only secrets/passwords if needed.
+docker compose up --build -d
+docker compose ps
 ```
 
-### 2. Prepare the Project Directory
+Open `http://localhost:3000` and verify:
+
+```text
+http://localhost:3000/health/live
+http://localhost:3000/health/ready
+```
+
+Run the smoke checks from a Node.js 22+ terminal:
 
 ```bash
-sudo mkdir -p /var/www/dide
-sudo chown -R ubuntu:ubuntu /var/www/dide
-cd /var/www/dide
-sudo apt update && sudo apt install -y git
-git clone https://github.com/Digital-Detectives-of-Environment/DiDe-Web.git
-cd DiDe-Web
+npm run smoke
 ```
 
-### 3. Create the `.env` File
+Inspect logs:
 
 ```bash
-nano .env
+docker compose logs -f app
+docker compose logs -f db
 ```
 
-Create your `.env` file using the parameters described in the [Environment Variables](#environment-variables) section above. Key values to update for production:
-
-- `CORS_ORIGIN=https://yourdomain.com`
-- `JWT_SECRET=a-very-strong-random-key`
-
-
-
-### 4. Run the Automated Setup Script
+Stop the containers while keeping data:
 
 ```bash
-chmod +x "docs/initial_setup/install_dide.sh"
-sudo bash "docs/initial_setup/install_dide.sh"
+docker compose down
 ```
 
-The script will automatically:
-- Update the system and install Node.js 22, PostgreSQL, PostGIS, Nginx, UFW
-- Read database information from `.env` and create the database and tables
-- Install NPM packages
-- Start the application with PM2
-- Configure Nginx as a reverse proxy (port 80 → application port)
+**Warning:** `docker compose down -v` deletes the named database and upload volumes. Do not use it unless you intentionally want to remove the local test data.
 
-### 5. Post-Installation Checks
+The SQL files mounted under `/docker-entrypoint-initdb.d/` are executed automatically only when PostgreSQL initializes a new empty data directory. For an existing database volume, apply new SQL migrations manually.
+
+### 5.2 Optional OSRM routing services
+
+The route services are not started by default. They can be started separately after confirming that `case_study/<CASE_STUDY>/existing_data/` contains a suitable `map.osm` or `map.osm.pbf` road network:
 
 ```bash
-pm2 status
+docker compose --profile routing up -d
 ```
 
-### 6. SSL Certificate (HTTPS)
+OSRM data preparation can consume substantial CPU, memory, disk space, and time. It is not required for the core application, database, JMeter test, or Docker health-check demonstration.
 
-DiDe uses **Let's Encrypt** with **Certbot** to obtain a free SSL/TLS certificate. Let's Encrypt is a free, automated certificate authority — it issues certificates based on domain ownership verification. This means **you must have a registered domain name** pointing to your server's IP address before running these commands.
+## 6. Cloud deployment and HTTPS
 
-#### If you have never obtained a certificate before
+The proposed hosting target is Render because it supports Docker-based web services and managed PostgreSQL databases with the PostGIS extension. Use the same PostgreSQL major version where possible and enable PostGIS before applying the DiDE schema. The exact plan and price should be checked in the Render dashboard before creating resources. Provider references: [Render PostgreSQL and PostGIS](https://render.com/docs/databases), [Docker web services](https://render.com/docs/docker), [persistent disks](https://render.com/docs/disks), and [TLS/HTTPS](https://render.com/docs/tls).
 
-Run the following two commands. After the first completes, **close and reopen your terminal** before running the second:
+### 6.1 Managed database
 
-```bash
-sudo apt update && sudo apt install -y snapd && sudo snap install core && sudo snap refresh core
+1. Create a Render PostgreSQL database in the same region as the web service.
+2. Enable the extension:
+
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS postgis;
+   ```
+3. Connect using the database connection details shown in the Render dashboard.
+4. Apply `docs/initial_setup/1_database_tables.sql` and `docs/initial_setup/5_performance_indexes.sql` to the new database.
+5. Keep database credentials private. Do not commit a production `.env` file or connection string.
+
+### 6.2 Docker web service
+
+Create a Render Web Service from this GitHub repository and select the Docker runtime/Dockerfile. Configure at least:
+
+- `NODE_ENV=production`
+- `PORT=10000` (or the `PORT` value assigned by the platform)
+- `DATABASE_URL` using the private/internal connection URL supplied by the managed database, or the individual `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE` variables;
+- `PGSSL=true` only when required by the selected database connection method;
+- a new, strong `JWT_SECRET`;
+- a unique valid `EMAIL_ENCRYPTION_KEY` (32–128 permitted characters, including at least one letter and one digit);
+- `CORS_ORIGIN=https://<your-service>.onrender.com`;
+- `CASE_STUDY=Hacettepe`, `restrictGNSS=false`, `OPEN_DATA=false`, `DEFAULT_LANG=TR`, and `OSRM_AUTOSTART=false`.
+
+The `DATABASE_URL` option is supported directly by the upstream Node.js database configuration. If the chosen provider requires TLS, configure the provider's recommended SSL mode rather than assuming that every private connection uses the same setting.
+
+### 6.3 Uploaded files and HTTPS
+
+Render's filesystem is ephemeral by default. Because DiDE stores uploaded photos/videos under `public/uploads`, attach a persistent disk mounted at `/app/public/uploads` for a hosted service that must retain uploaded media across restarts and deploys. Render currently limits persistent disks to paid web services, so check the cost before enabling this option; without a disk or external object storage, uploaded files can disappear on restart/redeploy. Without persistent storage or an object-storage integration, uploaded files may be lost when the service is replaced.
+
+Render provides managed TLS certificates for its `onrender.com` hostname and custom domains, with HTTP redirected to HTTPS. Verify the deployed website through an `https://` URL and capture the browser's secure-connection indicator. If a custom domain is used, complete the provider's DNS/domain verification steps first.
+
+**Deployment URL:** `[insert the working HTTPS URL after successful deployment]`  
+**Database/region:** `[record the non-secret database type and region; never put credentials here]`
+
+## 7. GitHub Actions – CI/CD
+
+The workflow is `.github/workflows/ci-cd.yml`. On every branch push and on pull requests targeting `main`, it checks out the repository, installs Node.js dependencies, runs the unit tests and syntax checks, validates the Docker Compose configuration, and builds the Docker image. On each branch push, it publishes a branch tag and a commit-specific image tag to GitHub Container Registry (GHCR); pushes to `main` also receive the `latest` tag. Make the package public in GitHub Packages after its first successful publication if peer reviewers need to pull it without authentication.
+
+The workflow can additionally trigger a Render deployment after each branch push if the repository secret `RENDER_DEPLOY_HOOK_URL` is configured. Configure the Render service to track the same student-ID branch that receives the push. The Docker image publication still completes when that optional secret is absent. Add the Render deploy-hook URL under **GitHub → Settings → Secrets and variables → Actions**. Keep the secret private. If the secret is absent, the CI job still runs and the deploy step reports that it was skipped.
+
+**Evidence:** Add a screenshot of a successful Actions run and the published GHCR package under `images/ss/`.
+
+## 8. AI usage reflection (student to review and rewrite)
+
+AI was used as a development assistant to help inspect the existing repository, understand its Node.js/PostGIS configuration, prepare a Docker-based local environment, draft a targeted SQL index migration, and create test/deployment documentation. The code and configuration were then reviewed against the actual source project. AI-generated changes were not treated as verified until they could be run and checked locally.
+
+The main learning outcomes were understanding the difference between a running application and a ready application, how Docker Compose can start an application and a PostGIS database as separate services, why the expression used by a spatial query matters when designing an index, and how JMeter can measure response times and errors under concurrent requests.
+
+During initial inspection, the supplied README contained unresolved Git merge-conflict markers. These markers were identified and the README was rebuilt as a coherent project report. The repository also contained Artillery load-test materials, but the assignment specifically asks for Apache JMeter; therefore, a separate JMeter plan was prepared rather than presenting the Artillery outputs as JMeter results.
+
+**Before submission, rewrite this reflection in your own words and add only errors you personally encountered and resolved.** Add the actual prompts you used, for example: (1) “Inspect this existing DiDE repository and identify a contribution that can be validated”; (2) “Prepare a Docker/PostGIS setup that fits the repository's actual environment requirements”; (3) “Explain how to run and interpret the JMeter plan step by step.” The assignment requires a maximum one-page report written by the student.
+
+## 9. Impact and pull request
+
+Development should be committed on a new branch whose name starts with the student's ID, as required by the assignment. Suggested format:
+
+```text
+<STUDENT_ID>-spatial-performance-deployment
 ```
 
-```bash
-sudo snap install --classic certbot && sudo ln -sf /snap/bin/certbot /usr/bin/certbot && sudo certbot --nginx -d yourdomain.com
-```
+After local verification:
 
-Certbot will automatically detect your Nginx configuration and configure HTTPS. The certificate is valid for 90 days and **renews automatically** via a system timer.
+1. push the branch to the student's fork;
+2. open a pull request from the fork/branch to `banbar/GMT458-Final-Project-DiDE:main`;
+3. describe the spatial indexes, health endpoints, Docker workflow, automated checks, and test evidence;
+4. link the JMeter and database performance evidence in the PR description.
 
-After obtaining the certificate, your site will be accessible at `https://yourdomain.com`. The `COOKIE_SECURE` flag is handled automatically by the application — no `.env` change is needed.
+**Pull request URL:** `[insert the PR URL after creating it]`
 
-#### If a certificate already exists (re-activating)
+## 10. Evidence checklist
 
-If a certificate was previously obtained but your Nginx configuration does not reflect it (e.g. after a server rebuild), run the following command to apply the existing certificate to Nginx without requesting a new one:
+Place genuine screenshots in `images/ss/`. The folder's `README.md` lists the recommended screenshot filenames. At minimum, capture:
 
-```bash
-sudo certbot install --nginx -d yourdomain.com
-```
+- the forked repository;
+- healthy application and database containers;
+- the running DiDE page and `/health/ready` output;
+- PostGIS enabled and the new indexes present;
+- JMeter Summary/Aggregate Report and HTML dashboard;
+- a successful GitHub Actions workflow;
+- the deployed HTTPS website;
+- the final pull request.
 
----
+## 11. Limitations and reproducibility notes
 
-## Data Integration — Case Study
+- No JMeter measurements, cloud deployment, HTTPS certificate, or pull request are claimed in this repository until they have actually been executed and verified.
+- The JMeter plan targets public/read endpoints and is intended for controlled tests against the student's own local or authorized deployment.
+- The optional OSRM profile requires a valid road network and additional resources.
+- Database initialization scripts run automatically only for a fresh PostgreSQL volume; use explicit migrations for existing installations.
+- Index benefits depend on the real data volume and query planner. The measured output, not the intended design, determines the reported result.
 
-While the system is running, you can integrate study area-specific data (buildings, roads, H3 grid, etc.) into the system. All study area data is kept in the `case_study/` folder.
+## References
 
-> The steps below apply to both **localhost** and **production**. SQL execution method differs by environment — use pgAdmin 4 on localhost, and the terminal on Ubuntu Server.
+Ilba, M. (2021). Parallel algorithm for improving the performance of spatial queries in SQL: The use cases of SQLite/SpatiaLite and PostgreSQL/PostGIS databases. *Computers & Geosciences, 155*, 104840. https://doi.org/10.1016/j.cageo.2021.104840. Scopus record: https://www.scopus.com/pages/publications/85107717306
 
-### Adding Existing Data
-
-**1. Run the SQL files in the database:**
-
-*On localhost (pgAdmin 4):*
-1. Open pgAdmin 4 → select `dide_db` → open the **Query Tool**
-2. Click **File** → **Open File**, navigate to the SQL file, and open it
-3. Click **▶ Execute** to run
-
-```
-case_study/Milano/existing_data/buildings.sql
-case_study/Milano/existing_data/roads.sql
-```
-
-*On Ubuntu Server (terminal):*
-```bash
-sudo -u postgres psql -d dide_db -f case_study/Milano/existing_data/buildings.sql
-sudo -u postgres psql -d dide_db -f case_study/Milano/existing_data/roads.sql
-```
-
-**2.** Log in as a Supervisor → **Administration Panel** → **Existing Data** tab.
-
-**3.** Select the added tables and configure their visibility:
-- **Public** → visible to everyone without logging in
-- **Private** → visible only to logged-in users
-
-### Adding the Aggregation Layer
-
-**1. Run the H3 SQL file:**
-
-*On localhost (pgAdmin 4):*
-1. Open pgAdmin 4 → select `dide_db` → open the **Query Tool**
-2. Click **File** → **Open File**, navigate to `case_study/Milano/aggregation_layer/h3_milan.sql`, and open it
-3. Click **▶ Execute** to run
-
-*On Ubuntu Server (terminal):*
-```bash
-sudo -u postgres psql -d dide_db -f case_study/Milano/aggregation_layer/h3_milan.sql
-```
-
-**2.** Update the `.env` file:
-```env
-AGGREGATION_LAYER=h3_milan
-Display_Attribute=h3_index
-```
-
-**3.** Restart the application:
-```bash
-# Localhost
-npm start
-
-# Ubuntu Server
-pm2 restart dide
-```
-
-For details, see [case_study/README.md](case_study/README.md).
-
----
-
-## WFS Service Setup
-
-To set up a WFS (Web Feature Service) with GeoServer in a production environment, use the `GEOSERVER_WFS_setup.sh` script in the project root directory.
-
-### Prerequisites
-
-- DiDe must be running in a production environment (Nginx + PM2 active)
-- The `.env` file must be configured
-
-### Setup Steps
-
-**1. Run the script:**
-```bash
-sudo bash GEOSERVER_WFS_setup.sh \
-  --env-file /var/www/dide/DiDe-Web/.env \
-  --gs-admin-user admin \
-  --gs-admin-pass geoserver
-```
-
-> **Important:** The `--gs-admin-pass` value above is the initial GeoServer admin password used during setup. After installation is complete, **change this password immediately** through the GeoServer web interface: open `http://YOUR_SERVER_IP/geoserver/` in a browser → log in with your admin credentials → **Security** → **Users, Groups, Roles** → edit the `admin` user → set a new strong password.
-
-### What the Script Does
-
-- Installs **Java 17 (JRE)**
-- Downloads, installs, and creates a systemd service for **GeoServer**
-- Creates a **Flask/Gunicorn**-based authentication service (authenticates WFS requests against DiDe users)
-- Adds WFS location blocks to the **Nginx** configuration (`/wfs`, `/geoserver/wfs`)
-- Creates a **PostGIS datastore** in GeoServer
-- Publishes the `event` table (active events) as a **WFS layer**
-
-### WFS Access
-
-After setup:
-
-```bash
-# GeoServer admin panel (in browser):
-https://SERVER_IP/geoserver/
-
-# WFS GetCapabilities (GeoServer UI — no auth):
-https://SERVER_IP/geoserver/wfs?service=WFS&request=GetCapabilities
-
-# WFS with DiDe user authentication (Basic Auth):
-curl -u "username:password" "https://SERVER_IP/wfs?service=WFS&request=GetCapabilities"
-```
-
-WFS is protected by the credentials of active users with the `supervisor` role in the DiDe database. You can connect from QGIS or other GIS software using Basic Auth.
-
----
-
-## Security
-
-- Passwords hashed with **bcrypt** (10 salt rounds)
-- **JWT** token-based authentication
-- **2FA / TOTP** support for Supervisor accounts
-- **Email verification** system
-- **SQL injection protection** via parameterized queries
-- **CORS** configuration
-- **File upload** security checks
-
-**Production recommendations:**
-- Always change `JWT_SECRET` to a strong random value
-- Use HTTPS — obtain an SSL certificate with Certbot (see [SSL Certificate](#6-ssl-certificate-https))
-- Never commit your `.env` file to version control
-- Use a strong PostgreSQL password
-- Configure the server firewall (UFW)
-- Change the default GeoServer admin password after setup
-
----
-
-## Project Structure
-
-```
-dide/
-├── index.js                    ← Main server file (Express.js)
-├── package.json                ← NPM dependencies
-├── .env                        ← Environment variables (must be created — never commit)
-├── GEOSERVER_WFS_setup.sh      ← WFS service setup script
-├── i18n/                       ← Multi-language translation files
-│   ├── main.js                 ← i18n manager
-│   ├── TR.js                   ← Turkish translation
-│   ├── EN.js                   ← English translation
-│   └── IT.js                   ← Italian translation
-├── public/                     ← Frontend files
-│   ├── index.html              ← Main page
-│   ├── app.js                  ← Frontend application logic
-│   ├── index.css               ← Stylesheet
-│   ├── uploads/                ← User uploads (photos/videos)
-│   └── *.svg, *.png            ← Icon and logo files
-├── case_study/                 ← Study area data
-│   └── Milano/                 ← Example: Milan study area (set via CASE_STUDY in .env)
-│       ├── existing_data/      ← SQL data files
-│       ├── raw_data/           ← Raw data (Vector + Raster TIF files)
-│       └── aggregation_layer/  ← aggregation layer files
-├── docs/                       ← Documentation and setup files
-│   ├── initial_setup/          ← Initial setup SQL and scripts
-│   └── img/                    ← Documentation images
-└── qfield-DiDe/                ← QField mobile integration files
-```
-
----
-
-## License
-
-This project is distributed under the [GNU General Public License v3.0](LICENSE).
-
----
-
-<div align="center">
-
-
-</div>
-=======
-# GMT458-Final-Project-DiDE
->>>>>>> f9c8b80fdbf87a3a44210d82f4b835f37bbbded4
+Nguyen, T. (2009). Indexing PostGIS databases and spatial query performance evaluations. *International Journal of Geoinformatics, 5*(3), 1–9. Scopus record: https://www.scopus.com/pages/publications/84857708411

@@ -6,3 +6,10 @@ npm-debug.log
 osrm-data/
 case_study/*/existing_data/.routing_boundary.geojson
 .dide_cache/
+# Keep generated JMeter files out of Git; commit screenshots under images/ss instead.
+performance/results/*
+!performance/results/.gitkeep
+
+.env.*
+!.env.example
+/jmeter.log

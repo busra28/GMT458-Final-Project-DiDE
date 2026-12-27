@@ -2,6 +2,7 @@
 require('dotenv').config();
 const express = require('express');
 const { Pool } = require('pg');
+const { createHealthHandlers } = require('./src/health');
 const cors = require('cors');
 const path = require('path');
 const cookieParser = require('cookie-parser');
@@ -8639,6 +8640,12 @@ app.get('/health', async (_req, res) => {
     res.status(500).send('DB NOK');
   }
 });
+
+// Container/platform probes: liveness does not depend on the database;
+// readiness verifies PostgreSQL and the required PostGIS extension.
+const { live: liveHealthHandler, ready: readyHealthHandler } = createHealthHandlers(pool);
+app.get('/health/live', liveHealthHandler);
+app.get('/health/ready', readyHealthHandler);
 
 app.get(
   ['/login', '/register', '/forgot', '/admin', '/supervisor', '/panel', '/dashboard'],

@@ -1,0 +1,1 @@
+Open `dide-public-read-load-test.jmx` with Apache JMeter 5.x or newer. The plan uses JMeter properties `host`, `port`, `threads`, `ramp`, and `loops`. Defaults are localhost:3000, 5 threads, 10-second ramp-up, and 10 loops.
