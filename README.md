@@ -2,12 +2,14 @@
 
 **Extending an Openly Available Geospatial Project**  
 Course: GMT458 – Web GIS  
-Student: `[Your full name]`  
-Student number: `[Your student number]`  
+Student: Büşra Başoğlu  
+Student number: 2210674049  
 Student repository: `https://github.com/busra28/GMT458-Final-Project-DiDE`  
 Upstream project: `https://github.com/banbar/GMT458-Final-Project-DiDE`
 
-> **Submission note:** This README is the final report required by the assignment. Replace every square-bracket placeholder and add your genuine test results and screenshots before submission. The repository must contain the screenshots under `images/ss/`.
+**Student branch:** `2210674049-spatial-index-performance`  
+**Live demonstration:** [DiDE GMT458 – Test Demo](https://dide-gmt458-2210674049.onrender.com)  
+**Evaluation environment:** Local Docker and Render, December 2026. The public map contains synthetic test data, not actual environmental incident reports.
 
 ---
 
@@ -40,7 +42,7 @@ Nguyen (2009) evaluates indexed and unindexed spatial queries in PostGIS and rep
 
 Ilba (2021) studies spatial query processing in PostgreSQL/PostGIS and other spatial databases. The paper uses spatial indexing as an initial filtering stage before exact spatial relationship operations, supporting the principle of reducing the candidate set before more expensive spatial calculations.
 
-These studies motivate the selected work; they do not guarantee a particular speed-up for this project. The measured result must be reported from the local experiment.
+These studies motivate the selected work; they do not guarantee a particular speed-up for this project. The measured results are reported in Section 4.4 and are specific to the tested data and environment.
 
 ## 3. Implementation details
 
@@ -91,34 +93,168 @@ The plan exercises the following HTTP GET endpoints:
 
 The JMX file includes a small default test (5 virtual users, 10-second ramp-up, 10 loops). Start with this low load, verify that the computer remains responsive, and only then repeat with additional user counts. Do not send load tests to a public service without permission.
 
-### 4.2 Reproducible execution
+### 4.2 Test environment and reproducible execution
 
-With the application running at `http://localhost:3000`, execute:
+Tests were conducted on a Windows computer using Docker Desktop, PostgreSQL 16.16/PostGIS 3.7.0 and the local DiDE application. Apache JMeter 5.6.3 was run in a Docker container. The recorded test configuration was five virtual users, a ten-second ramp-up, ten loops per user and four HTTP GET requests per loop (200 requests per run).
+
+With DiDE running locally, the equivalent JMeter CLI command for a host-installed JMeter is:
 
 ```bash
 jmeter -n -t performance/jmeter/dide-public-read-load-test.jmx \
   -Jhost=localhost -Jport=3000 -Jthreads=5 -Jramp=10 -Jloops=10 \
-  -l performance/results/jmeter-baseline.jtl \
-  -e -o performance/results/jmeter-baseline-html
+  -l performance/results/jmeter-run.jtl \
+  -e -o performance/results/jmeter-run-html
 ```
 
-Repeat with carefully selected load levels (for example 10 and 20 users) and store each result separately. Record the date, CPU, RAM, operating system, browser if relevant, Docker/Node/PostgreSQL versions, thread count, ramp-up, loop count, total requests, error percentage, median response time, 90th/95th percentile, and throughput.
+When JMeter is containerized, use the reachable application host for that container (for example, `host.docker.internal` on Docker Desktop when using the published host port). Use distinct result files and a new output directory for each run. The tests below concern the local implementation, not a load test of the hosted free-tier service.
 
-### 4.3 Results
+### 4.3 Measured JMeter results
 
-**Complete this table after running JMeter. Do not leave invented or estimated values.**
+| Metric | Initial test (empty event dataset) | Test with 1,000 synthetic events |
+|---|---:|---:|
+| Virtual users / ramp-up / loops | 5 / 10 s / 10 | 5 / 10 s / 10 |
+| HTTP requests | 200 | 200 |
+| Error rate | 0% | 0% |
+| Mean response time | 3.73 ms | 10.43 ms |
+| Median response time | 3 ms | 4 ms |
+| Maximum response time | 32 ms | 97 ms |
+| 90th percentile | — | 25 ms |
+| 95th percentile | — | 32.90 ms |
+| 99th percentile | — | 95.62 ms |
+| Throughput | 24.71 requests/s | 24.26 requests/s |
+| APDEX | 1.000 | 1.000 |
 
-| Run | Virtual users | Ramp-up | Total requests | Error % | Median (ms) | p95 (ms) | Throughput (req/s) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Baseline | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
-| Run 2 | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
-| Run 3 | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` | `[fill]` |
+The second run returned the 1,000 test events and had a mean response time of 27.42 ms for the map-data request. Both runs completed without HTTP request errors under this particular small workload. The larger event response carries additional data, so a higher response time is not unexpected. The two runs are not an index-on versus index-off experiment; data volume and potentially the test network configuration differ. They cannot establish the causal effect of the new index. Larger loads, authenticated workflows, and production traffic have not been evaluated. A dash denotes a statistic not transcribed in this report; the raw JMeter statistics remain in the evidence files.
 
-### 4.4 Spatial-index experiment
+Evidence: [initial statistics](performance/evidence/jmeter-baseline-statistics.json), [1,000-event statistics](performance/evidence/jmeter-1000-events-statistics.json), and [screenshots](images/ss/).
 
-The `performance/sql/` folder contains before/after SQL plans for the same nearby-event spatial query. For a meaningful experiment, use the same disposable database, data, query, configuration, and hardware. The optional synthetic-data generator creates 50,000 artificial points near Ankara; use it only in a disposable benchmark database and remove the generated records afterward. Compare `EXPLAIN (ANALYZE, BUFFERS)` output and execution time. PostgreSQL may correctly choose a sequential scan on a small or low-selectivity table, so the presence of an index alone is not proof that it was used.
+![JMeter summary with 1,000 synthetic events](images/ss/13-jmeter-1000-events-summary.png)
 
-**Measured spatial-query result:** `[insert the actual before/after result, or state that no measurable improvement was observed]`.
+![JMeter HTML dashboard with 1,000 synthetic events](images/ss/14-jmeter-1000-events-dashboard.png)
+
+### 4.4 Controlled spatial-index experiment
+
+The spatial benchmark was conducted separately from JMeter on the local PostGIS database with 1,000 synthetic points arranged on a regular grid around Milano. The seed is provided in [performance/seed-spatial-test-data.sql](performance/seed-spatial-test-data.sql). The points are explicitly synthetic and must not be interpreted as reported waste incidents.
+
+The same 500 m spatial count query was used in both conditions:
+
+```sql
+SELECT COUNT(*)
+FROM public.event
+WHERE geom IS NOT NULL
+  AND ST_DWithin(
+    geom::geography,
+    ST_SetSRID(ST_MakePoint(9.19, 45.4642), 4326)::geography,
+    500
+  );
+```
+
+The normal query plan was compared with a forced sequential scan on the same populated table. The index was not physically dropped. The comparison uses PostgreSQL planner switches in a transaction, not a change to the public application. To repeat the experiment on a disposable local database, load the seed, run `ANALYZE public.event;`, and compare:
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT COUNT(*) FROM public.event
+WHERE geom IS NOT NULL
+  AND ST_DWithin(geom::geography,
+    ST_SetSRID(ST_MakePoint(9.19, 45.4642),4326)::geography,500);
+
+BEGIN;
+SET LOCAL enable_indexscan = off;
+SET LOCAL enable_bitmapscan = off;
+SET LOCAL enable_indexonlyscan = off;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT COUNT(*) FROM public.event
+WHERE geom IS NOT NULL
+  AND ST_DWithin(geom::geography,
+    ST_SetSRID(ST_MakePoint(9.19, 45.4642),4326)::geography,500);
+ROLLBACK;
+```
+
+The first recorded plan comparison produced the same 23 matches with both methods:
+
+| Query plan metric | Index scan | Forced sequential scan |
+|---|---:|---:|
+| Execution time | 0.132 ms | 1.987 ms |
+| Shared buffers | 13 | 19 |
+| Matching records | 23 | 23 |
+
+The sequential scan filtered out 977 records. The indexed plan used `event_geom_geography_gix`. A separate five-trial repetition after warm-up produced:
+
+| Trial | Indexed (ms) | Forced sequential scan (ms) |
+|---|---:|---:|
+| 1 | 0.355 | 4.355 |
+| 2 | 0.301 | 13.025 |
+| 3 | 0.306 | 2.489 |
+| 4 | 0.117 | 3.419 |
+| 5 | 0.177 | 6.396 |
+| **Mean** | **0.2512** | **5.9368** |
+| Median | 0.301 | 4.355 |
+
+Mean execution-time reduction: (5.9368 − 0.2512) / 5.9368 × 100 = **95.77%**. Mean speed-up: 5.9368 / 0.2512 = **23.63×**.
+
+These numbers refer only to the measured SQL count query on the 1,000-point dataset, not whole-application latency or real-world load. The sequential-scan timings vary across trials, the sample is small, and warm caches, planner configuration, hardware and spatial selectivity affect the result. The two supporting B-tree indexes were installed but not independently benchmarked. The optional larger benchmark materials in the repository were not used for these reported results.
+
+![Indexed spatial query plan](images/ss/10-spatial-query-with-index.png)
+
+![Forced sequential scan](images/ss/11-spatial-query-without-index.png)
+
+![Repeated spatial-query performance comparison](images/ss/12-spatial-performance-comparison.png)
+
+Raw repeated measurements: [spatial-benchmark-results.csv](performance/spatial-benchmark-results.csv).
+### 4.5 Full application-query performance benchmark
+
+An additional experiment was conducted using the SQL query behind the `/api/nearby/records` endpoint. Unlike the earlier count-only experiment, this query includes event attributes, a join with the event type table, distance calculation, ordering and a result limit.
+
+The experiment used 1,000 synthetic spatial records in Milano and a search radius of 500 metres. Five measured trials were performed for each execution strategy after warm-up runs. The execution order was alternated to reduce order-related effects.
+
+| Trial | Sequential scan (ms) | Indexed scan (ms) |
+|---|---:|---:|
+| 1 | 3.281 | 0.624 |
+| 2 | 4.221 | 0.871 |
+| 3 | 3.870 | 1.029 |
+| 4 | 3.413 | 0.540 |
+| 5 | 2.627 | 0.475 |
+| **Mean** | **3.4824** | **0.7078** |
+
+Both execution strategies returned 23 matching records. The indexed query used `event_geom_geography_gix`. The mean execution time decreased by approximately 79.68%, corresponding to a 4.92-fold speedup under these experimental conditions.
+
+The sequential execution strategy was forced through session-level planner settings. Therefore, this comparison represents indexed versus forced sequential execution of the full query, rather than an isolated measurement of a single index. The results should not be interpreted as a guarantee of production-scale performance or overall website acceleration.
+
+Benchmark files:
+
+- [SQL benchmark](performance/full-spatial-query-benchmark.sql)
+- [Raw benchmark results](performance/full-spatial-query-results.txt)
+
+### 4.6 Functional verification
+
+Additional functional tests were carried out using the local Docker environment to verify that the existing application workflow remained operational.
+
+| Functional test | Result |
+|---|---|
+| Docker application and database health | Passed |
+| Map loading and spatial marker display | Passed |
+| Event details and language switching | Passed |
+| Authentication using a local test account | Passed |
+| Manual location selection | Passed |
+| New event creation | Passed |
+| PostGIS record verification | Passed |
+| Authenticated nearby-record query | Passed |
+
+During functional testing, a configuration mismatch was identified between the Milano map extent and the Hacettepe study-area boundary. The local CASE_STUDY setting was aligned with Milano, which is an example study area included in the original DiDE repository.
+
+A new synthetic event was successfully created through the web interface and stored in PostGIS with event ID 1001. The authenticated nearby-record API returned this event within the configured 50-metre radius, with a reported distance of 0 metres when queried at its exact coordinates.
+
+The manual event was created after the performance experiments and was not included in the original 1,000-record benchmark dataset. No real environmental observations or personal location data were used.
+
+![Successful local authentication](images/ss/40-local-user-login-success.png)
+
+![Event reporting form](images/ss/41-event-report-form.png)
+
+![Successful event creation](images/ss/42-event-creation-success.png)
+
+![PostGIS record verification](images/ss/43-event-database-verification.png)
+
+![Nearby records API verification](images/ss/44-nearby-api-verification.png)
 
 ## 5. Docker image and local reproducibility
 
@@ -138,6 +274,15 @@ cp .env.example .env
 docker compose up --build -d
 docker compose ps
 ```
+
+On Windows PowerShell, use `Copy-Item .env.example .env` instead of the shell copy command if there is no existing .env file. Do not overwrite existing credentials. To reproduce the synthetic demo on a disposable local database using the example database name and user:
+
+```powershell
+docker compose cp ./performance/seed-spatial-test-data.sql db:/tmp/dide-seed.sql
+docker compose exec -T db psql -U dide -d dide_db -v ON_ERROR_STOP=1 -f /tmp/dide-seed.sql
+```
+
+Use the actual local database username and name if they differ. Set the local map center to Milano (latitude 45.4642, longitude 9.1900, zoom 13) in the local environment configuration.
 
 Open `http://localhost:3000` and verify:
 
@@ -179,104 +324,152 @@ docker compose --profile routing up -d
 
 OSRM data preparation can consume substantial CPU, memory, disk space, and time. It is not required for the core application, database, JMeter test, or Docker health-check demonstration.
 
+### 5.3 Published container image
+
+The public GHCR package was published by GitHub Actions and successfully pulled on the local computer:
+
+```bash
+docker pull ghcr.io/busra28/dide-web:2210674049-spatial-index-performance
+docker images ghcr.io/busra28/dide-web
+```
+
+For the initially validated source commit, the immutable commit-specific tag is:
+
+```text
+ghcr.io/busra28/dide-web:sha-57391754c3366547a3a69cf5237e94551aacba89
+```
+
+The branch tag is updated by subsequent successful builds. The image listing reported 493 MB disk usage and 117 MB content size for the pulled image. The image contains the application, not a database populated with the test records. To run the full stack, clone this student branch and follow Section 5.1 to configure the app and PostGIS services; this is the locally tested method. The image can also be used with a Compose override setting the app service image to the published tag and running Compose with `--no-build`; keep the database configuration and volumes from the supplied Compose file. This override-based run was not independently tested.
+
+![Public GitHub Container Registry package](images/ss/33-github-container-registry-public.png)
+
+![Successful Docker image pull](images/ss/34-docker-image-pull-success.png)
+
 ## 6. Cloud deployment and HTTPS
 
-The proposed hosting target is Render because it supports Docker-based web services and managed PostgreSQL databases with the PostGIS extension. Use the same PostgreSQL major version where possible and enable PostGIS before applying the DiDE schema. The exact plan and price should be checked in the Render dashboard before creating resources. Provider references: [Render PostgreSQL and PostGIS](https://render.com/docs/databases), [Docker web services](https://render.com/docs/docker), [persistent disks](https://render.com/docs/disks), and [TLS/HTTPS](https://render.com/docs/tls).
+The application was deployed on Render on 28 December 2026 from the student-ID branch, using the Dockerfile and free Web Service plan. The cloud database uses PostgreSQL 16.16 and PostGIS 3.6.4 in Frankfurt (EU Central). The cloud and local PostGIS minor versions differ; benchmark results reported in Section 4 were measured locally.
 
-### 6.1 Managed database
+### 6.1 Database initialization and deployed configuration
 
-1. Create a Render PostgreSQL database in the same region as the web service.
-2. Enable the extension:
+A managed PostgreSQL database was created in the same region as the application. The schema and performance migration (`docs/initial_setup/1_database_tables.sql` and `5_performance_indexes.sql`) were applied using the local Docker PostgreSQL client over a verified TLS external database connection. PostGIS and the three additional indexes were confirmed in the cloud database. The synthetic seed was applied successfully, inserting 1,000 events. The hosted web service connects over the Render private network using its internal database URL.
 
-   ```sql
-   CREATE EXTENSION IF NOT EXISTS postgis;
-   ```
-3. Connect using the database connection details shown in the Render dashboard.
-4. Apply `docs/initial_setup/1_database_tables.sql` and `docs/initial_setup/5_performance_indexes.sql` to the new database.
-5. Keep database credentials private. Do not commit a production `.env` file or connection string.
+| Web service setting | Configured value |
+|---|---|
+| Runtime | Docker |
+| Branch | `2210674049-spatial-index-performance` |
+| Region | Frankfurt |
+| Plan | Free |
+| Port | 3000 |
+| Health check path | `/health/ready` |
+| Case study | Milano |
+| OSRM autostart | Disabled |
+| Default language | TR |
+| Auto-deploy | Off (GitHub Actions uses a deploy hook) |
+| CORS origin | `https://dide-gmt458-2210674049.onrender.com` |
 
-### 6.2 Docker web service
+Application secrets (`DATABASE_URL`, `JWT_SECRET`, `EMAIL_ENCRYPTION_KEY`) are configured as Render environment variables; their values are not included here.
 
-Create a Render Web Service from this GitHub repository and select the Docker runtime/Dockerfile. Configure at least:
+![Cloud database PostGIS and index verification](images/ss/24-render-postgis-indexes.png)
 
-- `NODE_ENV=production`
-- `PORT=10000` (or the `PORT` value assigned by the platform)
-- `DATABASE_URL` using the private/internal connection URL supplied by the managed database, or the individual `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE` variables;
-- `PGSSL=true` only when required by the selected database connection method;
-- a new, strong `JWT_SECRET`;
-- a unique valid `EMAIL_ENCRYPTION_KEY` (32–128 permitted characters, including at least one letter and one digit);
-- `CORS_ORIGIN=https://<your-service>.onrender.com`;
-- `CASE_STUDY=Hacettepe`, `restrictGNSS=false`, `OPEN_DATA=false`, `DEFAULT_LANG=TR`, and `OSRM_AUTOSTART=false`.
+### 6.2 Live deployment and HTTPS verification
 
-The `DATABASE_URL` option is supported directly by the upstream Node.js database configuration. If the chosen provider requires TLS, configure the provider's recommended SSL mode rather than assuming that every private connection uses the same setting.
+- Live site: <https://dide-gmt458-2210674049.onrender.com>
+- Readiness endpoint: <https://dide-gmt458-2210674049.onrender.com/health/ready>
 
-### 6.3 Uploaded files and HTTPS
+The initial Docker deployment completed in 41.1 seconds. The public HTTPS site displayed the synthetic Milano point dataset. The readiness endpoint returned:
 
-Render's filesystem is ephemeral by default. Because DiDE stores uploaded photos/videos under `public/uploads`, attach a persistent disk mounted at `/app/public/uploads` for a hosted service that must retain uploaded media across restarts and deploys. Render currently limits persistent disks to paid web services, so check the cost before enabling this option; without a disk or external object storage, uploaded files can disappear on restart/redeploy. Without persistent storage or an object-storage integration, uploaded files may be lost when the service is replaced.
+```json
+{"status":"ready","checks":{"database":"ok","postgis":"ok"}}
+```
 
-Render provides managed TLS certificates for its `onrender.com` hostname and custom domains, with HTTP redirected to HTTPS. Verify the deployed website through an `https://` URL and capture the browser's secure-connection indicator. If a custom domain is used, complete the provider's DNS/domain verification steps first.
+Render manages the TLS certificate for its public hostname. The HTTPS site and readiness endpoint were opened successfully in the browser; a separate certificate was not purchased or manually installed. The demonstration does not establish that all authenticated data collection workflows have been tested.
 
-**Deployment URL:** `[insert the working HTTPS URL after successful deployment]`  
-**Database/region:** `[record the non-secret database type and region; never put credentials here]`
+![Initial Render deployment](images/ss/26-render-deployment-success.png)
+
+![Live HTTPS web map](images/ss/27-render-live-web-map.png)
+
+![Cloud database and PostGIS readiness](images/ss/28-render-health-ready.png)
+
+### 6.3 Free-tier limitations
+
+This is a temporary teaching demonstration, not a production service. The free instance sleeps after inactivity and initial requests may be delayed by around a minute. The database is scheduled to expire on 27 January 2027; export any required data before expiry. The deployment has no persistent disk for newly uploaded media; local Docker uses named volumes instead. Routing is disabled and the required OSM road-network file is absent. The allowed registration email domain was restricted to `example.invalid` for the demo. Registration, email delivery, role-specific authenticated workflows, and uploaded-media persistence were not validated on Render. The public test map intentionally contains synthetic records.
+
+Provider documentation: [Render free tier](https://render.com/docs/free), [Docker](https://render.com/docs/docker), [persistent disks](https://render.com/docs/disks), [TLS](https://render.com/docs/tls).
 
 ## 7. GitHub Actions – CI/CD
 
-The workflow is `.github/workflows/ci-cd.yml`. On every branch push and on pull requests targeting `main`, it checks out the repository, installs Node.js dependencies, runs the unit tests and syntax checks, validates the Docker Compose configuration, and builds the Docker image. On each branch push, it publishes a branch tag and a commit-specific image tag to GitHub Container Registry (GHCR); pushes to `main` also receive the `latest` tag. Make the package public in GitHub Packages after its first successful publication if peer reviewers need to pull it without authentication.
+The workflow [ci-cd.yml](.github/workflows/ci-cd.yml) runs source tests, JavaScript syntax checks, Compose configuration validation and a Docker build. On branch pushes it publishes branch and commit-specific image tags to GHCR. After publication it can call the Render deploy hook stored in the GitHub Actions repository secret `RENDER_DEPLOY_HOOK_URL`. Render tracks the student's branch and its own automatic deployment setting is off to avoid duplicate deployments.
 
-The workflow can additionally trigger a Render deployment after each branch push if the repository secret `RENDER_DEPLOY_HOOK_URL` is configured. Configure the Render service to track the same student-ID branch that receives the push. The Docker image publication still completes when that optional secret is absent. Add the Render deploy-hook URL under **GitHub → Settings → Secrets and variables → Actions**. Keep the secret private. If the secret is absent, the CI job still runs and the deploy step reports that it was skipped.
+| Observed run | Result | Duration |
+|---|---|---:|
+| Initial workflow, source commit 5739175 | Success; hook not configured yet | 1 min 43 s |
+| Re-run after configuring the secret | Success | 1 min 39 s |
+| Source tests and Docker build (second attempt) | Success | 24 s |
+| Publish Docker image to GHCR (second attempt) | Success | 49 s |
+| Trigger Render deployment (second attempt) | Success | 4 s |
+| Render deployment triggered by Deploy Hook | Live | 47.1 s |
 
-**Evidence:** Add a screenshot of a successful Actions run and the published GHCR package under `images/ss/`.
+Render's deployment history confirmed a separate successful deployment labelled **Deploy Hook**. This verifies the CI/CD connection for the tested commit; it is not evidence of a separate new-code push after configuring the secret. Render builds the Dockerfile from the linked Git branch rather than pulling the published GHCR image directly. GitHub Actions reported warnings about actions targeting the deprecated Node.js 20 runtime; the run still succeeded. The Docker build also reported an npm force warning; these warnings are maintenance items, not failed deployments. The workflow currently permits deployment on branch pushes when the hook is configured; in a multi-branch release workflow this should be restricted to the intended deployment branch and ideally a verified commit.
 
-## 8. AI usage reflection (student to review and rewrite)
+![GitHub Actions success](images/ss/30-github-cicd-success.png)
 
-AI was used as a development assistant to help inspect the existing repository, understand its Node.js/PostGIS configuration, prepare a Docker-based local environment, draft a targeted SQL index migration, and create test/deployment documentation. The code and configuration were then reviewed against the actual source project. AI-generated changes were not treated as verified until they could be run and checked locally.
+![Docker image build summary](images/ss/31-github-docker-build-success.png)
 
-The main learning outcomes were understanding the difference between a running application and a ready application, how Docker Compose can start an application and a PostGIS database as separate services, why the expression used by a spatial query matters when designing an index, and how JMeter can measure response times and errors under concurrent requests.
+![Render deployment triggered by GitHub Actions](images/ss/32-render-cicd-deployment-success.png)
 
-During initial inspection, the supplied README contained unresolved Git merge-conflict markers. These markers were identified and the README was rebuilt as a coherent project report. The repository also contained Artillery load-test materials, but the assignment specifically asks for Apache JMeter; therefore, a separate JMeter plan was prepared rather than presenting the Artillery outputs as JMeter results.
+## 8. AI usage reflection
 
-**Before submission, rewrite this reflection in your own words and add only errors you personally encountered and resolved.** Add the actual prompts you used, for example: (1) “Inspect this existing DiDE repository and identify a contribution that can be validated”; (2) “Prepare a Docker/PostGIS setup that fits the repository's actual environment requirements”; (3) “Explain how to run and interpret the JMeter plan step by step.” The assignment requires a maximum one-page report written by the student.
+## 8. AI usage reflection
+
+At the beginning of this project, my priority was to understand the existing DiDE framework, its structure, and the possible areas for improvement. I focused on spatial query performance and investigated how spatial indexing could improve the efficiency of database queries. I used academic studies, technical documentation, online resources, and AI assistance to better understand the relevant concepts and support the implementation process.
+
+When I encountered technical problems, I tried to understand their causes by examining error messages and researching possible solutions online. In situations where the available explanations were insufficient or difficult to apply to my project, I consulted AI for further clarification and guidance.
+
+One of the main challenges was setting up PostgreSQL and pgAdmin on my computer. After experiencing installation problems, I continued with a Docker-based environment, which allowed me to run PostgreSQL and PostGIS without a separate native installation. Another challenge was configuring the cloud database connection during deployment. Resolving this issue helped me understand the difference between internal and external database connections, as well as the importance of securely managing environment variables.
+
+Rather than assuming that the implemented improvements were successful, I evaluated them through practical tests. I compared indexed and non-indexed spatial query execution times, examined PostgreSQL query plans, and used JMeter to measure application performance. I also verified the published Docker image and confirmed that the GitHub Actions workflow successfully triggered a Render deployment.
+
+Before this assignment, I had limited practical experience with Docker, cloud deployment, and CI/CD. The project helped me understand how these technologies work together within a Web GIS application. I also learned the importance of evaluating technical suggestions critically and verifying their accuracy through actual tests rather than relying solely on generated explanations.
+
+**Representative AI prompts (translated and adapted from the project conversation):**
+
+- How can the existing DiDE framework be extended with a contribution that can be evaluated through experimental results?
+- How can PostgreSQL and PostGIS be configured using Docker when native installation problems occur?
+- How can JMeter be used to evaluate application performance and interpret the resulting statistics?
+- How can database connection problems during cloud deployment be identified and resolved?
+- How can the connection between GitHub Actions and Render be verified?
 
 ## 9. Impact and pull request
 
-Development should be committed on a new branch whose name starts with the student's ID, as required by the assignment. Suggested format:
+The contribution targets existing DiDE workflows without replacing the original framework. The expression index matches the geography distance predicate, the health endpoints make the database dependency observable, and Docker and CI/CD provide a reproducible test and deployment path.
 
-```text
-<STUDENT_ID>-spatial-performance-deployment
-```
+Development branch: [2210674049-spatial-index-performance](https://github.com/busra28/GMT458-Final-Project-DiDE/tree/2210674049-spatial-index-performance).
 
-After local verification:
+The final pull request to the instructor's upstream `main` branch has not yet been opened at the time of this report revision. The final PR should reference this report, the migration, the test results, and the deployed demonstration; the actual PR URL and evidence should be recorded after it is created.
 
-1. push the branch to the student's fork;
-2. open a pull request from the fork/branch to `banbar/GMT458-Final-Project-DiDE:main`;
-3. describe the spatial indexes, health endpoints, Docker workflow, automated checks, and test evidence;
-4. link the JMeter and database performance evidence in the PR description.
+## 10. Evidence and reproducibility
 
-**Pull request URL:** `[insert the PR URL after creating it]`
+The [images/ss directory](images/ss/) contains the screenshots collected during local execution, benchmarking, the cloud setup, and CI/CD verification. Supporting files:
 
-## 10. Evidence checklist
+- [Database index migration](docs/initial_setup/5_performance_indexes.sql)
+- [JMeter test plan](performance/jmeter/dide-public-read-load-test.jmx)
+- [Synthetic seed](performance/seed-spatial-test-data.sql)
+- [SQL benchmark measurements](performance/spatial-benchmark-results.csv)
+- [JMeter initial statistics](performance/evidence/jmeter-baseline-statistics.json)
+- [JMeter populated-database statistics](performance/evidence/jmeter-1000-events-statistics.json)
+- [Dockerfile](Dockerfile) and [Compose stack](docker-compose.yml)
 
-Place genuine screenshots in `images/ss/`. The folder's `README.md` lists the recommended screenshot filenames. At minimum, capture:
+![Student fork and development branch](images/ss/19-github-branch.png)
 
-- the forked repository;
-- healthy application and database containers;
-- the running DiDE page and `/health/ready` output;
-- PostGIS enabled and the new indexes present;
-- JMeter Summary/Aggregate Report and HTML dashboard;
-- a successful GitHub Actions workflow;
-- the deployed HTTPS website;
-- the final pull request.
+Local installation was performed through Docker because a native PostgreSQL/pgAdmin setup could not be completed on the student's Windows computer. Database queries and verifications were performed with `psql` in the PostgreSQL container. The original DiDE project and attribution remain available in the [upstream repository](https://github.com/banbar/GMT458-Final-Project-DiDE); the original license is retained in [LICENSE](LICENSE).
 
-## 11. Limitations and reproducibility notes
+## 11. Conclusions and limitations
 
-- No JMeter measurements, cloud deployment, HTTPS certificate, or pull request are claimed in this repository until they have actually been executed and verified.
-- The JMeter plan targets public/read endpoints and is intended for controlled tests against the student's own local or authorized deployment.
-- The optional OSRM profile requires a valid road network and additional resources.
-- Database initialization scripts run automatically only for a fresh PostgreSQL volume; use explicit migrations for existing installations.
-- Index benefits depend on the real data volume and query planner. The measured output, not the intended design, determines the reported result.
+The measured SQL experiment demonstrated that the new spatial expression index can reduce execution cost for a selective geography-radius query. The JMeter tests observed no errors in 200 requests per scenario, and the Docker image, public registry, cloud readiness and CI/CD deployment were verified. These are small-scale results, not proof of production scalability. The AI usage reflection is included in Section 8. The final submission steps are the evidence commit and the upstream pull request. No unsupported benchmark runs, role-specific tests or persistent cloud media storage are claimed.
 
 ## References
 
-Ilba, M. (2021). Parallel algorithm for improving the performance of spatial queries in SQL: The use cases of SQLite/SpatiaLite and PostgreSQL/PostGIS databases. *Computers & Geosciences, 155*, 104840. https://doi.org/10.1016/j.cageo.2021.104840. Scopus record: https://www.scopus.com/pages/publications/85107717306
+1. Nguyen, T. (2009). Indexing PostGIS databases and spatial query performance evaluations. *International Journal of Geoinformatics, 5*(3), 1–9. [University publication record](https://research.monash.edu/en/publications/indexing-postgis-databases-and-spatial-query-performance-evaluati/). [Scopus record](https://www.scopus.com/pages/publications/84857708411).
+2. Ilba, M. (2021). Parallel algorithm for improving the performance of spatial queries in SQL: The use cases of SQLite/SpatiaLite and PostgreSQL/PostGIS databases. *Computers & Geosciences, 155*, 104840. [DOI](https://doi.org/10.1016/j.cageo.2021.104840). [Bibliographic indexing record](https://ouci.dntb.gov.ua/en/works/4y8kDAp7/).
 
-Nguyen, T. (2009). Indexing PostGIS databases and spatial query performance evaluations. *International Journal of Geoinformatics, 5*(3), 1–9. Scopus record: https://www.scopus.com/pages/publications/84857708411
+Technical documentation: [PostGIS spatial indexes](https://postgis.net/docs/using_postgis_dbmanagement.html).
