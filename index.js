@@ -5,6 +5,7 @@ const { Pool } = require('pg');
 const { createHealthHandlers } = require('./src/health');
 const { createSpatialSearchHandler } = require('./src/spatial-search');
 const { createReferenceGrid } = require('./src/reference-grid');
+const { createReferenceVectorsHandler } = require('./src/reference-vectors');
 const cors = require('cors');
 const path = require('path');
 const cookieParser = require('cookie-parser');
@@ -1414,6 +1415,7 @@ app.get('/api/public/geo/:table', async (req,res)=>{
 });
 
 app.get('/api/reference-grid', referenceGrid.serve);
+app.post('/api/reference-vectors/:layer', createReferenceVectorsHandler({ pool, caseStudyName: CASE_STUDY_NAME }));
 
 app.get('/api/raster-layers', (req, res) => {
   try {
@@ -4195,6 +4197,7 @@ app.get('/api/config', (_req, res) => {
     showBadEventsOnLogin: SHOW_BAD_EVENTS_ON_LOGIN,
     polygonTable: POLYGON_TABLE || null,
     referenceGridAvailable: referenceGrid.available(),
+    referenceVectorsAvailable: CASE_STUDY_NAME === 'Milano',
     polygonPk1: POLYGON_PKS[0]?.name || null,
     polygonPk2: POLYGON_PKS[1]?.name || null,
     polygonPks: POLYGON_PKS.map(p => p.name),

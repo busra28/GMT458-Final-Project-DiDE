@@ -1088,7 +1088,7 @@ function renderLayerList(mapInstance, layers, listId){
   }
   if(!list) return;
   list.innerHTML = '';
-  if (mapInstance === map) { addClusterControl(list); gmt458H3Control(list); gmt458SpatialControl(list); }
+  if (mapInstance === map) { addClusterControl(list); gmt458H3Control(list); gmt458VectorControl(list); gmt458SpatialControl(list); }
 
   // Add wheel handler only once
   if (!list.__wheelHandled) {
@@ -4932,6 +4932,111 @@ async function gmt458H3SetEnabled(enabled) {
   }
 }
 window.addEventListener('languagechange', gmt458H3Refresh);
+
+// Optional viewport-limited reference layers; independent of event data and H3.
+const gmt458Vectors = {
+  roads: { enabled:false, minZoom:15, layer:null, controller:null, status:'idle', count:0, truncated:false, renderer:null },
+  buildings: { enabled:false, minZoom:16, layer:null, controller:null, status:'idle', count:0, truncated:false, renderer:null }
+};
+let gmt458VectorMap = null;
+let gmt458VectorTimer = null;
+function gmt458VectorLabels() {
+  const lang = String(typeof window.getLanguage === 'function' ? window.getLanguage() : 'en').toLowerCase();
+  const labels = {
+    tr:{roads:'Yol referans katmanı',buildings:'Bina referans katmanı',idle:'Yakınlaştırınca görünür',zoom:'Daha fazla yakınlaştır',loading:'Yükleniyor…',count:'Görünen nesneler',limited:'Sınır aşıldı; yakınlaştır',missing:'Veri henüz yüklenmedi',error:'Katman yüklenemedi'},
+    en:{roads:'Road reference layer',buildings:'Building reference layer',idle:'Visible when zoomed in',zoom:'Zoom in further',loading:'Loading…',count:'Visible features',limited:'Limit reached; zoom in',missing:'Data not imported yet',error:'Could not load layer'},
+    it:{roads:'Strade di riferimento',buildings:'Edifici di riferimento',idle:'Visibile ingrandendo',zoom:'Ingrandisci ancora',loading:'Caricamento…',count:'Elementi visibili',limited:'Limite raggiunto; ingrandisci',missing:'Dati non importati',error:'Caricamento non riuscito'}
+  };
+  return labels[lang]||labels.en;
+}
+function gmt458VectorRefresh() {
+  if(!map)return;
+  const labels=gmt458VectorLabels();
+  for(const [name,s] of Object.entries(gmt458Vectors)){
+    const el=map.getContainer().querySelector('[data-reference-vector="'+name+'"]');
+    if(!el)continue;
+    el.querySelector('input').checked=s.enabled;
+    el.querySelector('[data-vector-label]').textContent=labels[name];
+    el.querySelector('[data-vector-status]').textContent=s.status==='ready' ?
+      labels.count+': '+s.count+(s.truncated?' · '+labels.limited:'') :
+      (labels[s.status]||labels.idle)+(s.status==='idle'||s.status==='zoom'?' (zoom '+s.minZoom+'+)':'');
+  }
+}
+function gmt458VectorControl(list) {
+  if(APP_CONFIG.referenceVectorsAvailable!==true||!map)return;
+  if(gmt458VectorMap!==map){
+    if(gmt458VectorMap)gmt458VectorMap.off('moveend',gmt458VectorSchedule);
+    gmt458VectorMap=map;
+    map.on('moveend',gmt458VectorSchedule);
+  }
+  for(const [name,s] of Object.entries(gmt458Vectors)){
+    const el=document.createElement('section');
+    el.className='gmt458-cluster-control';
+    el.dataset.referenceVector=name;
+    el.innerHTML='<label><input type="checkbox"><span data-vector-label></span></label><div class="gmt458-cluster-count" data-vector-status aria-live="polite"></div>';
+    list.appendChild(el);
+    el.querySelector('input').addEventListener('change',e=>{
+      s.enabled=e.target.checked;
+      gmt458VectorLoad(name);
+    });
+  }
+  gmt458VectorRefresh();
+}
+function gmt458VectorSchedule(){
+  clearTimeout(gmt458VectorTimer);
+  if(!Object.values(gmt458Vectors).some(s=>s.enabled))return;
+  // Stop stale requests immediately rather than drawing the previous viewport.
+  for(const s of Object.values(gmt458Vectors)){
+    if(s.controller){s.controller.abort();s.controller=null;}
+  }
+  gmt458VectorTimer=setTimeout(()=>{
+    for(const name of Object.keys(gmt458Vectors))if(gmt458Vectors[name].enabled)gmt458VectorLoad(name);
+  },250);
+}
+async function gmt458VectorLoad(name){
+  if(!map)return;
+  const s=gmt458Vectors[name];
+  if(s.controller)s.controller.abort();
+  s.controller=null;
+  if(s.layer){map.removeLayer(s.layer);s.layer=null;}
+  s.count=0;s.truncated=false;
+  if(!s.enabled){s.status='idle';gmt458VectorRefresh();return;}
+  const b=map.getBounds(), zoom=map.getZoom();
+  const west=b.getWest(),south=b.getSouth(),east=b.getEast(),north=b.getNorth();
+  if(zoom<s.minZoom||east-west>0.12||north-south>0.12){
+    s.status='zoom';gmt458VectorRefresh();return;
+  }
+  const controller=new AbortController();
+  s.controller=controller;s.status='loading';gmt458VectorRefresh();
+  try{
+    const response=await fetch('/api/reference-vectors/'+name,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({west,south,east,north,zoom}),signal:controller.signal
+    });
+    if(s.controller!==controller||!s.enabled)return;
+    if(response.status===503){s.status='missing';return;}
+    if(response.status===400){s.status='zoom';return;}
+    if(!response.ok)throw new Error('reference request failed');
+    const data=await response.json();
+    if(s.controller!==controller||!s.enabled)return;
+    if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error('invalid reference data');
+    const pane='gmt458Vector_'+name;
+    if(!map.getPane(pane)){
+      const p=map.createPane(pane);p.style.zIndex=name==='roads'?'440':'430';p.style.pointerEvents='none';
+    }
+    if(!s.renderer)s.renderer=L.canvas({pane});
+    const style=name==='roads'?{color:'#b45309',weight:2,opacity:0.85,fill:false}:
+      {color:'#475569',weight:1,opacity:0.8,fillColor:'#64748b',fillOpacity:0.28};
+    s.layer=L.geoJSON(data,{pane,renderer:s.renderer,interactive:false,style}).addTo(map);
+    s.count=data.features.length;s.truncated=data.truncated===true;s.status='ready';
+  }catch(err){
+    if(s.controller===controller&&err.name!=='AbortError')s.status='error';
+  }finally{
+    if(s.controller===controller){s.controller=null;gmt458VectorRefresh();}
+  }
+}
+window.addEventListener('languagechange',gmt458VectorRefresh);
+
 
 
 
