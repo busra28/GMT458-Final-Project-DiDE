@@ -6163,3 +6163,23 @@ path.grid-selected{ filter:drop-shadow(0 0 4px rgba(245,158,11,.75)); }
   text-overflow:clip;
   vertical-align:middle;
 }
+/* GMT458: main-map marker display controls */
+.gmt458-cluster-control {
+  padding: 9px 10px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  margin: 0 0 8px;
+  background: var(--surface, #fff);
+  color: var(--text, #111827);
+}
+.gmt458-cluster-control[hidden] { display: none !important; }
+.gmt458-cluster-control label {
+  display:flex; align-items:center; gap:8px;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  margin: 0;
+}
+.gmt458-cluster-control input { accent-color: var(--primary, #2563eb); }
+.gmt458-cluster-count {
+  margin-top: 4px; padding-left: 24px;
+  color: var(--muted, #6b7280); font-size: 12px;
+}

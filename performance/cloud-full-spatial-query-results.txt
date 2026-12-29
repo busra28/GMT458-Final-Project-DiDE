@@ -1,0 +1,248 @@
+﻿WARMUP INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=106.479..106.701 rows=23 loops=1)
+  Buffers: shared hit=394
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=106.477..106.570 rows=23 loops=1)
+        Buffers: shared hit=394
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=106.461..106.466 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=394
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=106.241..106.417 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=391
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=106.223..106.360 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=368
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning:
+  Buffers: shared hit=350
+Planning Time: 36.462 ms
+Execution Time: 106.859 ms
+WARMUP SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=5.137..5.213 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=5.135..5.209 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=5.116..5.119 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=2.860..5.100 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=2.851..5.056 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.234 ms
+Execution Time: 5.258 ms
+TRIAL 1 INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=0.226..0.305 rows=23 loops=1)
+  Buffers: shared hit=37
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=0.225..0.302 rows=23 loops=1)
+        Buffers: shared hit=37
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=0.206..0.209 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=37
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=0.073..0.191 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=37
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=0.055..0.138 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=14
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.264 ms
+Execution Time: 0.349 ms
+TRIAL 1 SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=1.462..1.535 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=1.461..1.532 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=1.448..1.450 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=0.609..1.436 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=0.605..1.405 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.000..0.000 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.219 ms
+Execution Time: 1.561 ms
+TRIAL 2 SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=1.707..1.756 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=1.705..1.752 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=1.693..1.694 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=0.727..1.678 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=0.721..1.640 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.168 ms
+Execution Time: 1.779 ms
+TRIAL 2 INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=0.201..0.278 rows=23 loops=1)
+  Buffers: shared hit=37
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=0.200..0.274 rows=23 loops=1)
+        Buffers: shared hit=37
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=0.183..0.185 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=37
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=0.058..0.168 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=37
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=0.052..0.129 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=14
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.247 ms
+Execution Time: 0.318 ms
+TRIAL 3 INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=0.234..0.323 rows=23 loops=1)
+  Buffers: shared hit=37
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=0.233..0.319 rows=23 loops=1)
+        Buffers: shared hit=37
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=0.215..0.217 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=37
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=0.064..0.192 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=37
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=0.057..0.148 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=14
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 2.445 ms
+Execution Time: 0.366 ms
+TRIAL 3 SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=5.981..6.715 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=5.980..6.711 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=5.961..5.964 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=3.808..5.943 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=3.798..5.267 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.225 ms
+Execution Time: 6.754 ms
+TRIAL 4 SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=6.213..6.288 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=6.212..6.284 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=6.192..6.195 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=0.939..6.177 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=0.930..6.132 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.310 ms
+Execution Time: 6.327 ms
+TRIAL 4 INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=0.207..0.282 rows=23 loops=1)
+  Buffers: shared hit=37
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=0.206..0.278 rows=23 loops=1)
+        Buffers: shared hit=37
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=0.187..0.189 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=37
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=0.063..0.172 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=37
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=0.056..0.133 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=14
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.926 ms
+Execution Time: 0.328 ms
+TRIAL 5 INDEXED
+Limit  (cost=16.02..28.54 rows=1 width=174) (actual time=0.200..0.276 rows=23 loops=1)
+  Buffers: shared hit=37
+  ->  Result  (cost=16.02..28.54 rows=1 width=174) (actual time=0.199..0.272 rows=23 loops=1)
+        Buffers: shared hit=37
+        ->  Sort  (cost=16.02..16.02 rows=1 width=174) (actual time=0.182..0.184 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=37
+              ->  Nested Loop Left Join  (cost=0.27..16.01 rows=1 width=174) (actual time=0.059..0.166 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=37
+                    ->  Index Scan using event_geom_geography_gix on event o  (cost=0.27..14.99 rows=1 width=110) (actual time=0.052..0.127 rows=23 loops=1)
+                          Index Cond: ((geom)::geography && _st_expand('0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision))
+                          Filter: (COALESCE(active, true) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 18
+                          Buffers: shared hit=14
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.267 ms
+Execution Time: 0.320 ms
+TRIAL 5 SEQUENTIAL
+Limit  (cost=12551.53..12564.06 rows=1 width=174) (actual time=2.819..2.907 rows=23 loops=1)
+  Buffers: shared hit=61
+  ->  Result  (cost=12551.53..12564.06 rows=1 width=174) (actual time=2.818..2.902 rows=23 loops=1)
+        Buffers: shared hit=61
+        ->  Sort  (cost=12551.53..12551.54 rows=1 width=174) (actual time=2.798..2.801 rows=23 loops=1)
+              Sort Key: o.created_at DESC
+              Sort Method: quicksort  Memory: 30kB
+              Buffers: shared hit=61
+              ->  Nested Loop Left Join  (cost=0.00..12551.52 rows=1 width=174) (actual time=1.136..2.778 rows=23 loops=1)
+                    Join Filter: (l.event_type_id = o.event_type)
+                    Buffers: shared hit=61
+                    ->  Seq Scan on event o  (cost=0.00..12550.50 rows=1 width=110) (actual time=1.128..2.727 rows=23 loops=1)
+                          Filter: (COALESCE(active, true) AND (geom IS NOT NULL) AND st_dwithin((geom)::geography, '0101000020E6100000E17A14AE47612240CF66D5E76ABB4640'::geography, '500'::double precision, true))
+                          Rows Removed by Filter: 978
+                          Buffers: shared hit=38
+                    ->  Seq Scan on event_type l  (cost=0.00..1.01 rows=1 width=68) (actual time=0.001..0.001 rows=1 loops=23)
+                          Buffers: shared hit=23
+Planning Time: 0.293 ms
+Execution Time: 2.949 ms

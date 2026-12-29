@@ -250,7 +250,7 @@ function createOrUpdateMapFromConfig() {
     if (__wantB) { try { ensureBoundaryThenClip(); } catch(e){ console.warn('ensureBoundaryThenClip', e); } }
 
     if (!markersLayer) {
-      markersLayer = makeMarkersLayer().addTo(map);
+      markersLayer = makeMarkersLayer({ chunkedLoading: false }).addTo(map);
     }
     if (!__geomLayers.some(x => x.table === 'Events' && x.layer === markersLayer)) {
       __geomLayers.push({
@@ -1088,6 +1088,7 @@ function renderLayerList(mapInstance, layers, listId){
   }
   if(!list) return;
   list.innerHTML = '';
+  if (mapInstance === map) addClusterControl(list);
 
   // Add wheel handler only once
   if (!list.__wheelHandled) {
@@ -1223,6 +1224,7 @@ function toggleEventTypeMarkers(typeId, visible){
     if (markersLayer.removeLayers) markersLayer.removeLayers(arr);
     else arr.forEach(m => markersLayer.removeLayer(m));
   }
+  refreshClusterControl();
 }
 
 // Katman panelini olay türlerine göre kurar: yalnızca active=true ve en az bir noktası olan türler
@@ -1311,7 +1313,8 @@ async function getVtValueMap(){
     const nameById = {};
     const colByTable = {};
     // Önce yetkili liste (supervisor); başarısızsa (giriş yapılmamış) public listeye düş.
-    const endpoints = ['/api/veri-tipi/list', '/api/public/veri-tipi/list'];
+    const canManageTypes = currentUser && ['admin', 'supervisor'].includes(currentUser.role);
+    const endpoints = canManageTypes ? ['/api/veri-tipi/list', '/api/public/veri-tipi/list'] : ['/api/public/veri-tipi/list'];
     for (const url of endpoints) {
       try {
         const r = await fetch(url);
@@ -4527,15 +4530,86 @@ function wireVeriTipiUI(){
 /* ----------------- Map ----------------- */
 const WORLD_BOUNDS = L.latLngBounds([-85, -180], [85, 180]);
 
-function makeMarkersLayer() {
-  if (L.markerClusterGroup) {
+function makeMarkersLayer({ clustering = true, chunkedLoading = true } = {}) {
+  if (clustering && typeof L.markerClusterGroup === 'function') {
     return L.markerClusterGroup({
       spiderfyOnEveryZoom: false,
-      chunkedLoading: true
+      chunkedLoading
     });
   }
   return L.layerGroup();
 }
+
+// GMT458: switch the main map's display mode without rebuilding its event data.
+// Transfer only currently enabled markers; retain popup handlers and type filters.
+function setMainMarkerClustering(enabled) {
+  if (!map || !markersLayer || thematicEnabled()) return false;
+  const oldLayer = markersLayer;
+  const wasClustered = typeof oldLayer.zoomToShowLayer === 'function';
+  if (enabled && typeof L.markerClusterGroup !== 'function') return false;
+  if (enabled === wasClustered) return true;
+  const visibleMarkers = oldLayer.getLayers();
+  const wasOnMap = map.hasLayer(oldLayer);
+  const nextLayer = makeMarkersLayer({ clustering: enabled, chunkedLoading: false });
+  map.closePopup();
+  if (wasOnMap) map.removeLayer(oldLayer);
+  oldLayer.clearLayers();
+  markersLayer = nextLayer;
+  __geomLayers.forEach(item => {
+    if (item.layer === oldLayer) item.layer = nextLayer;
+  });
+  if (typeof nextLayer.addLayers === 'function') nextLayer.addLayers(visibleMarkers);
+  else visibleMarkers.forEach(marker => nextLayer.addLayer(marker));
+  if (wasOnMap) nextLayer.addTo(map);
+  refreshClusterControl();
+  return true;
+}
+
+function clusterControlLabels() {
+  const lang = String(typeof window.getLanguage === 'function' ? window.getLanguage() : 'en').toLowerCase();
+  const labels = {
+    tr: { group: 'Yakın noktaları grupla', count: 'Gösterilen olaylar', unavailable: 'Kümeleme kullanılamıyor' },
+    en: { group: 'Group nearby markers', count: 'Shown events', unavailable: 'Clustering unavailable' },
+    it: { group: 'Raggruppa i punti vicini', count: 'Eventi visualizzati', unavailable: 'Raggruppamento non disponibile' }
+  };
+  return labels[lang] || labels.en;
+}
+
+function refreshClusterControl() {
+  if (!map) return;
+  const control = map.getContainer().querySelector('.gmt458-cluster-control');
+  if (!control) return;
+  const labels = clusterControlLabels();
+  const available = typeof L.markerClusterGroup === 'function' && !!markersLayer;
+  const checkbox = control.querySelector('input');
+  checkbox.checked = !!markersLayer && typeof markersLayer.zoomToShowLayer === 'function';
+  checkbox.disabled = !available || thematicEnabled();
+  control.hidden = thematicEnabled();
+  control.querySelector('.gmt458-cluster-label').textContent = available ? labels.group : labels.unavailable;
+  control.querySelector('.gmt458-cluster-count').textContent = labels.count + ': ' + (markersLayer ? markersLayer.getLayers().length : 0);
+}
+
+function addClusterControl(list) {
+  const control = document.createElement('section');
+  control.className = 'gmt458-cluster-control';
+  const label = document.createElement('label');
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  const text = document.createElement('span');
+  text.className = 'gmt458-cluster-label';
+  label.append(checkbox, text);
+  const count = document.createElement('div');
+  count.className = 'gmt458-cluster-count';
+  count.setAttribute('aria-live', 'polite');
+  control.append(label, count);
+  list.appendChild(control);
+  checkbox.addEventListener('change', () => {
+    setMainMarkerClustering(checkbox.checked);
+    refreshClusterControl();
+  });
+  refreshClusterControl();
+}
+window.addEventListener('languagechange', refreshClusterControl);
 
 let map = null;
 let markersLayer = null;
@@ -11671,6 +11745,8 @@ async function loadExistingEvents(opts = {}) {
     if (!showGood && !showBad) {
       eventIndex.clear();
       if (markersLayer) markersLayer.clearLayers();
+      __eventTypeGroups = new Map();
+      refreshClusterControl();
       return;
     }
   }
@@ -11701,6 +11777,7 @@ async function loadExistingEvents(opts = {}) {
     __eventTypeGroups = new Map();
 
     let addedMarkers = 0;
+    const pendingMarkers = [];
     events.forEach(evt => {
       const e2 = { ...evt };
       if (publicMode) {
@@ -11719,7 +11796,7 @@ async function loadExistingEvents(opts = {}) {
       const m = markerFor(e2);
       m._dideEventId = e2.event_id;   // tampon kayıtlarından marker'ı bulup açabilmek için
       if (markersLayer) {
-        m.addTo(markersLayer);
+        pendingMarkers.push(m);
         addedMarkers++;
       }
       const __tid = (e2.event_type_id != null) ? String(e2.event_type_id) : '';
@@ -11798,6 +11875,11 @@ async function loadExistingEvents(opts = {}) {
       });
     });
 
+    if (markersLayer) {
+      if (typeof markersLayer.addLayers === 'function') markersLayer.addLayers(pendingMarkers);
+      else pendingMarkers.forEach(marker => markersLayer.addLayer(marker));
+    }
+    refreshClusterControl();
     try { 
       if (map) ensureMapLegend(map); 
     } catch(e) {
@@ -12064,7 +12146,10 @@ async function submitOlay(){
       setTimeout(() => {
         try {
           map.setView([zoomLat, zoomLng], Math.max(map.getZoom(), 16), { animate: true });
-          // Find the marker at this location and open its popup
+          // A newly saved event may be inside a cluster; open it by ID first.
+          const savedEventId = wasEditing ? editedEventId : d.event_id;
+          if (!thematicEnabled() && savedEventId != null && openEventMarkerById(savedEventId)) return;
+          // Keep the original location fallback for thematic maps or missing IDs.
           if (markersLayer) {
             markersLayer.eachLayer(marker => {
               const mll = marker.getLatLng();
@@ -12102,7 +12187,7 @@ function setLocateUI(running){
       btnUse.classList.add('danger');
       btnUse.title = t('cancelLocation');
     } else {
-      btnUse.innerHTML = `<img src="/add-position.svg" onerror="this.onerror=null;this.src='/useposition.svg';" alt="${t('location')}" width="20" height="20" />`;
+      btnUse.innerHTML = `<img src="/useposition.svg" alt="${t('location')}" width="20" height="20" />`;
       btnUse.classList.remove('danger');
       btnUse.title = t('useMyLocation');
     }
@@ -15087,7 +15172,7 @@ function importWizardBack() {
     const btn = document.createElement('button');
     btn.id = 'btn-use-location';
     btn.className = 'btn ghost icon-btn';
-    btn.innerHTML = `<img src="/add-position.svg" onerror="this.onerror=null;this.src='/useposition.svg';" alt="${t('location')}" width="20" height="20" />`;
+    btn.innerHTML = `<img src="/useposition.svg" alt="${t('location')}" width="20" height="20" />`;
     btn.title = t('useMyLocation');
     btn.style.display = 'none';
     btn.onclick = () => {
