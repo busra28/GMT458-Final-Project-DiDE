@@ -3,6 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const { Pool } = require('pg');
 const { createHealthHandlers } = require('./src/health');
+const { createSpatialSearchHandler } = require('./src/spatial-search');
 const cors = require('cors');
 const path = require('path');
 const cookieParser = require('cookie-parser');
@@ -2109,6 +2110,14 @@ app.post('/api/nearby/records', requireAuth, async (req, res) => {
     return res.status(500).json({ error: 'sunucu_hatasi', message: getErrorMessage(req, 'sunucu_hatasi') });
   }
 });
+// GMT458: interactive radius exploration, separate from the fixed reporting buffer.
+// Use the existing optional authentication and public-map visibility configuration.
+app.post('/api/spatial-search', tryAuth, createSpatialSearchHandler({
+  pool,
+  showGood: SHOW_GOOD_EVENTS_ON_LOGIN,
+  showBad: SHOW_BAD_EVENTS_ON_LOGIN
+}));
+
 /* ===================== HELPERS ===================== */
 
 function loadI18nTranslations() {

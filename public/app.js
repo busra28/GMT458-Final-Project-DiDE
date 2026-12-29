@@ -1088,7 +1088,7 @@ function renderLayerList(mapInstance, layers, listId){
   }
   if(!list) return;
   list.innerHTML = '';
-  if (mapInstance === map) addClusterControl(list);
+  if (mapInstance === map) { addClusterControl(list); gmt458SpatialControl(list); }
 
   // Add wheel handler only once
   if (!list.__wheelHandled) {
@@ -4610,6 +4610,236 @@ function addClusterControl(list) {
   refreshClusterControl();
 }
 window.addEventListener('languagechange', refreshClusterControl);
+
+// GMT458: interactive spatial exploration on the main map; no event is created.
+const gmt458Spatial = {
+  active: false, radius: 500, center: null, layer: null,
+  data: null, request: null, status: 'ready', selected: null
+};
+
+function gmt458SpatialLabels() {
+  const lang = String(typeof window.getLanguage === 'function' ? window.getLanguage() : 'en').toLowerCase();
+  const translations = {
+    tr: { title: 'Mesafe analizi', radius: 'Arama yarıçapı', start: 'Konum seç ve sorgula', stop: 'Analizi kapat',
+      center: 'Harita merkezini sorgula', ready: 'Yarıçapı seçip analizi başlat.', click: 'Haritada bir boş noktaya tıkla.',
+      loading: 'Olaylar sorgulanıyor…', error: 'Sorgu yapılamadı. Tekrar bir konum seç.', blocked: 'Bu sorgu için giriş gerekli.',
+      result: 'Bulunan olaylar', shown: 'Listelenen', empty: 'Bu alan içinde olay bulunamadı.', event: 'Olay',
+      scope: 'Erişilebilir aktif olaylar; katman filtrelerinden bağımsız.', nearest: 'En yakından uzağa', selected: 'Seçili konum' },
+    en: { title: 'Distance analysis', radius: 'Search radius', start: 'Select location and search', stop: 'Close analysis',
+      center: 'Search map center', ready: 'Choose a radius and start analysis.', click: 'Click an empty location on the map.',
+      loading: 'Searching events…', error: 'Search failed. Select a location to retry.', blocked: 'Sign in to use this search.',
+      result: 'Events found', shown: 'Listed', empty: 'No events found in this area.', event: 'Event',
+      scope: 'Accessible active events; independent of layer filters.', nearest: 'Nearest first', selected: 'Selected location' },
+    it: { title: 'Analisi delle distanze', radius: 'Raggio di ricerca', start: 'Seleziona e cerca', stop: 'Chiudi analisi',
+      center: 'Cerca al centro della mappa', ready: 'Scegli il raggio e avvia l’analisi.', click: 'Seleziona un punto libero sulla mappa.',
+      loading: 'Ricerca eventi…', error: 'Ricerca non riuscita. Seleziona un punto.', blocked: 'Accedi per effettuare la ricerca.',
+      result: 'Eventi trovati', shown: 'Elencati', empty: 'Nessun evento in quest’area.', event: 'Evento',
+      scope: 'Eventi attivi accessibili, indipendenti dai filtri.', nearest: 'Dal più vicino', selected: 'Posizione selezionata' }
+  };
+  return translations[lang] || translations.en;
+}
+
+function gmt458SpatialAvailable() {
+  return !thematicEnabled() &&
+    (!!currentUser || boolFromConfigValue(APP_CONFIG.showGoodEventsOnLogin) || boolFromConfigValue(APP_CONFIG.showBadEventsOnLogin));
+}
+
+function gmt458SpatialControl(list) {
+  const el = document.createElement('section');
+  el.className = 'gmt458-spatial-control';
+  el.innerHTML = `
+    <h3 data-spatial-title></h3>
+    <label class="gmt458-spatial-radius"><span data-spatial-radius></span>
+      <select aria-label="Search radius"><option value="100">100 m</option><option value="250">250 m</option>
+      <option value="500">500 m</option><option value="1000">1000 m</option></select>
+    </label>
+    <button type="button" data-spatial-toggle></button>
+    <button type="button" class="gmt458-spatial-secondary" data-spatial-center hidden></button>
+    <div class="gmt458-spatial-status" data-spatial-status aria-live="polite"></div>
+    <div class="gmt458-spatial-scope" data-spatial-scope></div>
+    <div class="gmt458-spatial-coords" data-spatial-coords></div>
+    <div class="gmt458-spatial-results" data-spatial-results hidden></div>`;
+  list.appendChild(el);
+  el.querySelector('select').addEventListener('change', e => {
+    gmt458Spatial.radius = Number(e.target.value);
+    if (gmt458Spatial.active && gmt458Spatial.center) gmt458SpatialSearch(gmt458Spatial.center);
+    else gmt458SpatialRefresh();
+  });
+  el.querySelector('[data-spatial-toggle]').addEventListener('click', () => {
+    if (gmt458Spatial.active) { gmt458SpatialStop(); return; }
+    if (!gmt458SpatialAvailable()) return;
+    gmt458Spatial.active = true;
+    gmt458Spatial.status = 'click';
+    map.closePopup();
+    gmt458SpatialRefresh();
+  });
+  el.querySelector('[data-spatial-center]').addEventListener('click', () => {
+    if (gmt458Spatial.active && gmt458SpatialAvailable()) gmt458SpatialSearch(map.getCenter());
+  });
+  gmt458SpatialRefresh();
+}
+
+function gmt458SpatialRefresh() {
+  if (!map) return;
+  const s = gmt458Spatial;
+  const available = gmt458SpatialAvailable();
+  const el = map.getContainer().querySelector('.gmt458-spatial-control');
+  map.getContainer().classList.toggle('gmt458-spatial-active', s.active && available);
+  if (!el) return;
+  el.hidden = !available;
+  const labels = gmt458SpatialLabels();
+  const set = (name, value) => { el.querySelector('[data-spatial-' + name + ']').textContent = value; };
+  set('title', labels.title);
+  set('radius', labels.radius);
+  set('toggle', s.active ? labels.stop : labels.start);
+  set('center', labels.center);
+  set('scope', labels.scope);
+  const select = el.querySelector('select');
+  select.value = String(s.radius);
+  select.setAttribute('aria-label', labels.radius);
+  const toggle = el.querySelector('[data-spatial-toggle]');
+  toggle.setAttribute('aria-pressed', String(s.active));
+  el.querySelector('[data-spatial-center]').hidden = !s.active;
+  el.querySelector('[data-spatial-center]').disabled = !s.active;
+  set('coords', s.center ? labels.selected + ': ' + s.center.lat.toFixed(5) + ', ' + s.center.lng.toFixed(5) : '');
+  const results = el.querySelector('[data-spatial-results]');
+  results.replaceChildren();
+  results.hidden = !s.data;
+  if (!s.data) {
+    set('status', labels[s.status] || labels.ready);
+    return;
+  }
+  set('status', labels.result + ': ' + s.data.total + ' · ' + s.radius + ' m');
+  if (!s.data.records.length) {
+    const empty = document.createElement('p');
+    empty.textContent = labels.empty;
+    results.appendChild(empty);
+    return;
+  }
+  const summary = document.createElement('div');
+  summary.className = 'gmt458-spatial-summary';
+  summary.textContent = labels.nearest + ' · ' + labels.shown + ': ' + s.data.count + '/' + s.data.total;
+  results.appendChild(summary);
+  for (const record of s.data.records) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'gmt458-spatial-result';
+    button.setAttribute('aria-pressed', String(s.selected === record.event_id));
+    const name = document.createElement('span');
+    name.textContent = '#' + record.event_id + ' · ' + etName(record, labels.event);
+    const distance = document.createElement('strong');
+    distance.textContent = Number(record.distance_m).toFixed(1) + ' m';
+    button.append(name, distance);
+    button.addEventListener('click', () => {
+      if (!s.active || !gmt458SpatialAvailable()) return;
+      s.selected = record.event_id;
+      gmt458SpatialDraw();
+      map.panTo([record.latitude, record.longitude]);
+      results.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    });
+    results.appendChild(button);
+  }
+}
+
+function gmt458SpatialDraw() {
+  const s = gmt458Spatial;
+  if (!map || !s.center) return null;
+  if (!map.getPane('gmt458SpatialPane')) {
+    const pane = map.createPane('gmt458SpatialPane');
+    pane.style.zIndex = '650';
+    pane.style.pointerEvents = 'none';
+  }
+  if (!s.layer) s.layer = L.layerGroup().addTo(map);
+  s.layer.clearLayers();
+  const pane = 'gmt458SpatialPane';
+  const circle = L.circle(s.center, { radius: s.radius, pane, interactive: false,
+    color: '#0e7490', weight: 2, dashArray: '7 5', fillColor: '#22d3ee', fillOpacity: 0.13 });
+  s.layer.addLayer(circle);
+  s.layer.addLayer(L.circleMarker(s.center, { pane, interactive: false,
+    radius: 6, color: '#fff', weight: 2, fillColor: '#0e7490', fillOpacity: 1 }));
+  if (s.data) {
+    for (const record of s.data.records) {
+      const selected = s.selected === record.event_id;
+      s.layer.addLayer(L.circleMarker([record.latitude, record.longitude], {
+        pane, interactive: false, radius: selected ? 12 : 8, weight: selected ? 4 : 2,
+        color: selected ? '#f97316' : '#0e7490', fillColor: '#67e8f9', fillOpacity: selected ? 0.8 : 0.5
+      }));
+    }
+  }
+  return circle;
+}
+
+async function gmt458SpatialSearch(latlng) {
+  const s = gmt458Spatial;
+  if (!map || !s.active || !gmt458SpatialAvailable()) return;
+  if (s.request) s.request.abort();
+  const request = new AbortController();
+  s.request = request;
+  s.center = L.latLng(latlng.lat, latlng.lng);
+  s.status = 'loading';
+  s.data = null;
+  s.selected = null;
+  const radius = s.radius;
+  const center = s.center;
+  map.closePopup();
+  const circle = gmt458SpatialDraw();
+  gmt458SpatialRefresh();
+  if (circle) {
+    const panel = map.getContainer().querySelector('.layer-panel:not(.hidden)');
+    const width = map.getSize().x;
+    const left = panel && width > 800 ? Math.min(panel.offsetWidth + 24, width * 0.55) : 24;
+    map.fitBounds(circle.getBounds(), { paddingTopLeft: [left, 26], paddingBottomRight: [24, 26], maxZoom: 17 });
+  }
+  try {
+    const response = await fetch('/api/spatial-search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: center.lat, lng: center.lng, radius }),
+      signal: request.signal, cache: 'no-store'
+    });
+    if (s.request !== request || !s.active) return;
+    if (response.status === 401 || response.status === 403) {
+      s.status = 'blocked';
+      return;
+    }
+    if (!response.ok) throw new Error('request failed');
+    const data = await response.json();
+    if (s.request !== request || !s.active) return;
+    if (!data.ok || !Array.isArray(data.records)) throw new Error('invalid response');
+    s.data = data;
+    s.status = 'ready';
+    gmt458SpatialDraw();
+  } catch (err) {
+    if (s.request === request && err.name !== 'AbortError') s.status = 'error';
+  } finally {
+    if (s.request === request) {
+      s.request = null;
+      gmt458SpatialRefresh();
+    }
+  }
+}
+
+function gmt458SpatialStop() {
+  const s = gmt458Spatial;
+  if (s.request) s.request.abort();
+  s.request = null;
+  if (s.layer && map) map.removeLayer(s.layer);
+  s.layer = null;
+  s.active = false;
+  s.center = null;
+  s.data = null;
+  s.selected = null;
+  s.status = 'ready';
+  gmt458SpatialRefresh();
+}
+
+function gmt458SpatialMapClick(e) {
+  if (!gmt458Spatial.active) return false;
+  if (gmt458SpatialAvailable() && !anyOverlayVisible()) gmt458SpatialSearch(e.latlng);
+  return true; // never forward a search click to the event-report flow
+}
+
+window.addEventListener('languagechange', gmt458SpatialRefresh);
+
 
 let map = null;
 let markersLayer = null;
@@ -13802,6 +14032,14 @@ function showForgotStep(step){
 }
 
 function reflectAuth(){
+  // Forget analysis data when the viewer changes (including an expired session).
+  const spatialViewer = currentUser ? String(currentUser.id ?? currentUser.username) + ':' + currentUser.role : 'guest';
+  if (gmt458Spatial.viewer !== spatialViewer) {
+    gmt458Spatial.viewer = spatialViewer;
+    gmt458SpatialStop();
+  } else {
+    gmt458SpatialRefresh();
+  }
   const who = qs('#whoami'), rolePill = qs('#role-pill');
   // Liderlik tablosu kupası: header'da YALNIZCA giriş yapılmadan görünür.
   // Giriş yapıldığında kupa profil ekranında (puanın üstünde) yer alır.
@@ -13933,7 +14171,9 @@ function setSupervisorMode(mode) {
     submit.title = t('supervisorCannotAdd');
   }
 
+  gmt458SpatialStop();
   try { map?.off('click'); } catch (e) {}
+  if (map) map.on('click', gmt458SpatialMapClick);
   if (clickMarker) {
     try { map.removeLayer(clickMarker); } catch (e) {}
     clickMarker = null;
@@ -14727,10 +14967,12 @@ function setupSpeechToText() {
 })();
 
 function attachMapClickForLoggedIn(){
+  gmt458SpatialStop();
   try { map?.off('click'); } catch {}
   if (!map) return;
   
   map.on('click', (e) => {
+    if (gmt458SpatialMapClick(e)) return;
     // restrictGNSS=true: olay yalnızca GPS butonu ile eklenebilir.
     // Bu durumda haritaya tıklamak tamamen etkisizdir; ne siyah pin bırakılır,
     // ne olay formu açılır, ne de devam eden GPS (canlı konum) oturumu bozulur.
@@ -14795,7 +15037,9 @@ function startAddAtPoint(lat, lng){
 }
 
 function detachMapClickForLoggedOut(){
+  gmt458SpatialStop();
   try { map?.off('click'); } catch {}
+  if (map) map.on('click', gmt458SpatialMapClick);
   if (clickMarker){ try { map.removeLayer(clickMarker); } catch{}; clickMarker = null; }
   if (liveMarker){ try { map.removeLayer(liveMarker); } catch{}; liveMarker = null; }
   if (liveAccuracyCircle){ try { map.removeLayer(liveAccuracyCircle); } catch{}; liveAccuracyCircle = null; }
