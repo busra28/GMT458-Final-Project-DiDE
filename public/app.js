@@ -231,6 +231,7 @@ function createOrUpdateMapFromConfig() {
       maxBoundsViscosity: 1.0,
       worldCopyJump: false
     }).setView([lat, lng], zoom);
+    map.on('popupopen', e => gmt458RefreshPopupRouting(e.popup));
 
     osmTileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution:'© OpenStreetMap contributors',
@@ -3158,22 +3159,118 @@ function _navIcon(mode){
     '<circle class="ic-fill" cx="6.1" cy="14.1" r="1.25" fill="currentColor"/><circle class="ic-fill" cx="17.9" cy="14.1" r="1.25" fill="currentColor"/></svg>';
 }
 
-// Her olay pop-up'ının altına yaya / bisiklet / araç rota butonlarını ekler.
+// GMT458 external navigation fallback (start). No location or third-party
+// request is made by DiDE when displaying these links.
+const gmt458RouteModes = { foot: 'walking', bike: 'bicycling', car: 'driving' };
+let gmt458RouteStatusCache = null;
+let gmt458RouteStatusPending = null;
+
+function gmt458ExternalRouteUrl(mode, lat, lng) {
+  if (!Object.prototype.hasOwnProperty.call(gmt458RouteModes, mode) ||
+      !Number.isFinite(lat) || !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const url = new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api', '1');
+  url.searchParams.set('destination', lat + ',' + lng);
+  url.searchParams.set('travelmode', gmt458RouteModes[mode]);
+  return url.toString();
+}
+
+function gmt458RouteLabels() {
+  const lang = String(typeof window.getLanguage === 'function' ? window.getLanguage() : 'en').toLowerCase();
+  const labels = {
+    en: { inApp: 'In-app navigation (OSRM)', checking: 'Checking routing services…', ready: 'Routing services available.', partial: 'Some in-app routing modes are unavailable.', unavailable: 'In-app routing is unavailable. Use the external option below.', unknown: 'Routing status could not be verified. Use the external option below.', external: 'External directions · Google Maps ↗', note: 'Opens separately. Routes and travel modes depend on Google Maps; DiDE boundaries do not apply.' },
+    tr: { inApp: 'Uygulama içi navigasyon (OSRM)', checking: 'Rota servisleri kontrol ediliyor…', ready: 'Rota servisleri erişilebilir.', partial: 'Bazı uygulama içi rota modları kullanılamıyor.', unavailable: 'Uygulama içi rotalama kullanılamıyor. Aşağıdaki harici seçeneği kullanın.', unknown: 'Rota durumu doğrulanamadı. Aşağıdaki harici seçeneği kullanın.', external: 'Harici yol tarifi · Google Maps ↗', note: 'Ayrı açılır. Rotalar ve ulaşım seçenekleri Google Maps’e bağlıdır; DiDE sınırları geçerli değildir.' },
+    it: { inApp: 'Navigazione interna (OSRM)', checking: 'Verifica dei servizi di navigazione…', ready: 'Servizi di navigazione disponibili.', partial: 'Alcune modalità interne non sono disponibili.', unavailable: 'Navigazione interna non disponibile. Usa l’opzione esterna qui sotto.', unknown: 'Stato dei servizi non verificabile. Usa l’opzione esterna qui sotto.', external: 'Indicazioni esterne · Google Maps ↗', note: 'Si apre separatamente. Percorsi e modalità dipendono da Google Maps; i confini DiDE non si applicano.' }
+  };
+  return labels[lang] || labels.en;
+}
+
+function gmt458CachedRouteStatus() {
+  return gmt458RouteStatusCache && Date.now() - gmt458RouteStatusCache.at < 20000
+    ? gmt458RouteStatusCache : null;
+}
+
+async function gmt458GetRouteStatus() {
+  const cached = gmt458CachedRouteStatus();
+  if (cached) return cached;
+  if (gmt458RouteStatusPending) return gmt458RouteStatusPending;
+  gmt458RouteStatusPending = (async () => {
+    let services = null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const response = await fetch('/api/route/status', { signal: ctrl.signal, cache: 'no-store' });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.ok === true && data.services &&
+            Object.keys(gmt458RouteModes).every(mode => typeof data.services[mode] === 'boolean')) {
+          services = Object.fromEntries(Object.keys(gmt458RouteModes).map(mode => [mode, data.services[mode]]));
+        }
+      }
+    } catch {} finally { clearTimeout(timer); }
+    gmt458RouteStatusCache = { at: Date.now(), services };
+    return gmt458RouteStatusCache;
+  })();
+  try { return await gmt458RouteStatusPending; }
+  finally { gmt458RouteStatusPending = null; }
+}
+
+// The status request is lazy: opening one popup, not creating 1001 markers.
+function gmt458RefreshPopupRouting(popup) {
+  const root = popup && typeof popup.getElement === 'function' ? popup.getElement() : null;
+  if (!root) return;
+  root.querySelectorAll('.route-btn-row').forEach(row => {
+    if (typeof row.gmt458RefreshRoute === 'function') row.gmt458RefreshRoute();
+  });
+}
+
 function addRouteButtonsToPopup(content, e){
   try {
-    if (!content || !e) return;
-    const lat = parseFloat(e.latitude), lng = parseFloat(e.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-
+    if (!content || !e || e.latitude == null || e.longitude == null ||
+        String(e.latitude).trim() === '' || String(e.longitude).trim() === '') return;
+    const lat = Number(e.latitude), lng = Number(e.longitude);
+    if (!gmt458ExternalRouteUrl('foot', lat, lng)) return;
+    const labels = gmt458RouteLabels();
     const row = document.createElement('div');
     row.className = 'route-btn-row';
     const head = document.createElement('div');
     head.className = 'route-btn-head';
-    head.textContent = t('routeTo');
+    head.textContent = labels.inApp;
     row.appendChild(head);
+    const status = document.createElement('div');
+    status.className = 'route-btn-head';
+    status.setAttribute('role', 'status');
+    status.textContent = labels.checking;
+    row.appendChild(status);
     const btns = document.createElement('div');
     btns.className = 'route-btn-list';
     row.appendChild(btns);
+    const buttons = {};
+    const update = result => {
+      const services = result && result.services;
+      const available = services ? Object.values(services).filter(Boolean).length : 0;
+      status.textContent = !result ? labels.checking : !services ? labels.unknown :
+        available === 3 ? labels.ready : available ? labels.partial : labels.unavailable;
+      for (const [mode, button] of Object.entries(buttons)) {
+        button.disabled = !services || services[mode] !== true;
+        button.style.opacity = button.disabled ? '0.5' : '';
+        button.style.cursor = button.disabled ? 'not-allowed' : '';
+      }
+    };
+    row.gmt458RefreshRoute = async () => {
+      update(gmt458CachedRouteStatus());
+      const result = await gmt458GetRouteStatus();
+      update(result);
+      return result;
+    };
+    const extHead = document.createElement('div');
+    extHead.className = 'route-btn-head';
+    extHead.textContent = labels.external;
+    row.appendChild(extHead);
+    const links = document.createElement('div');
+    links.className = 'route-btn-list';
+    row.appendChild(links);
     [['foot', 'routeWalk'], ['bike', 'routeBike'], ['car', 'routeCar']].forEach(([mode, key]) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -3181,18 +3278,44 @@ function addRouteButtonsToPopup(content, e){
       b.title = t(key);
       b.setAttribute('aria-label', t(key));
       b.innerHTML = _navIcon(mode) + `<span class="route-btn-label">${escapeHtml(t(key))}</span>`;
-      b.onclick = (ev) => {
-        try { ev.preventDefault(); ev.stopPropagation(); } catch {}
-        startNavigation(mode, lat, lng);
+      b.onclick = async ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const result = gmt458CachedRouteStatus();
+        if (result && result.services && result.services[mode] === true) {
+          startNavigation(mode, lat, lng);
+        } else {
+          const refreshed = await row.gmt458RefreshRoute();
+          if (refreshed.services && refreshed.services[mode] === true) startNavigation(mode, lat, lng);
+        }
       };
+      buttons[mode] = b;
       btns.appendChild(b);
+
+      const a = document.createElement('a');
+      a.className = 'route-btn route-btn-' + mode;
+      a.href = gmt458ExternalRouteUrl(mode, lat, lng);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.textDecoration = 'none';
+      a.title = labels.external + ' · ' + t(key);
+      a.setAttribute('aria-label', a.title);
+      a.innerHTML = _navIcon(mode) + `<span class="route-btn-label">${escapeHtml(t(key))}</span>`;
+      a.onclick = ev => ev.stopPropagation();
+      links.appendChild(a);
     });
-    // Butonlar pop-up'ın EN ÜSTÜNE konur: fotoğraf/video bölümleri uzun olduğunda
-    // aşağıda kalıp görünmez olmasınlar (önceki sürümde en alttaydılar).
+    const note = document.createElement('div');
+    note.className = 'route-btn-head';
+    note.style.fontWeight = '400';
+    note.textContent = labels.note;
+    row.appendChild(note);
+    update(gmt458CachedRouteStatus());
     if (content.firstChild) content.insertBefore(row, content.firstChild);
     else content.appendChild(row);
+    // If an already-open popup is rebuilt (for example, after editing), refresh it.
+    queueMicrotask(() => { if (row.isConnected) row.gmt458RefreshRoute(); });
   } catch (err) { console.warn('addRouteButtonsToPopup', err); }
 }
+// GMT458 external navigation fallback (end).
 
 /* ---- Konum izni: rota kullanıcının kendi konumundan başlar ---- */
 async function _navEnsureFix(){
