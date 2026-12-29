@@ -4,6 +4,7 @@ const express = require('express');
 const { Pool } = require('pg');
 const { createHealthHandlers } = require('./src/health');
 const { createSpatialSearchHandler } = require('./src/spatial-search');
+const { createReferenceGrid } = require('./src/reference-grid');
 const cors = require('cors');
 const path = require('path');
 const cookieParser = require('cookie-parser');
@@ -851,6 +852,7 @@ if (!CASE_STUDY_RAW) {
   process.exit(1);
 }
 const CASE_STUDY_NAME = CASE_STUDY_RAW;
+const referenceGrid = createReferenceGrid({ rootDir: __dirname, caseStudyName: CASE_STUDY_NAME });
 const RASTER_DIR = path.join(__dirname, 'case_study', CASE_STUDY_NAME, 'raw_data', 'Raster');
 
 // ==================== BOUNDARY (sınır) ====================
@@ -1410,6 +1412,8 @@ app.get('/api/public/geo/:table', async (req,res)=>{
     return res.status(500).json({ error:'sunucu_hatasi' });
   }
 });
+
+app.get('/api/reference-grid', referenceGrid.serve);
 
 app.get('/api/raster-layers', (req, res) => {
   try {
@@ -4190,6 +4194,7 @@ app.get('/api/config', (_req, res) => {
     showGoodEventsOnLogin: SHOW_GOOD_EVENTS_ON_LOGIN,
     showBadEventsOnLogin: SHOW_BAD_EVENTS_ON_LOGIN,
     polygonTable: POLYGON_TABLE || null,
+    referenceGridAvailable: referenceGrid.available(),
     polygonPk1: POLYGON_PKS[0]?.name || null,
     polygonPk2: POLYGON_PKS[1]?.name || null,
     polygonPks: POLYGON_PKS.map(p => p.name),

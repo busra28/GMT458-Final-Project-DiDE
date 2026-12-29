@@ -1088,7 +1088,7 @@ function renderLayerList(mapInstance, layers, listId){
   }
   if(!list) return;
   list.innerHTML = '';
-  if (mapInstance === map) { addClusterControl(list); gmt458SpatialControl(list); }
+  if (mapInstance === map) { addClusterControl(list); gmt458H3Control(list); gmt458SpatialControl(list); }
 
   // Add wheel handler only once
   if (!list.__wheelHandled) {
@@ -4839,6 +4839,100 @@ function gmt458SpatialMapClick(e) {
 }
 
 window.addEventListener('languagechange', gmt458SpatialRefresh);
+
+// Independent H3 reference overlay: no aggregation or reporting-mode changes.
+const gmt458H3Reference = { enabled: false, layer: null, pending: null, count: 0, error: false };
+
+function gmt458H3Labels() {
+  const lang = String(typeof window.getLanguage === 'function' ? window.getLanguage() : 'en').toLowerCase();
+  const strings = {
+    tr: { label:'H3 referans gridini göster', info:'Milano altıgen grid · yalnızca referans', loading:'Grid yükleniyor…', count:'Hücre sayısı', error:'Grid yüklenemedi. Tekrar işaretle.' },
+    en: { label:'Show H3 reference grid', info:'Milano hexagonal grid · reference only', loading:'Loading grid…', count:'Grid cells', error:'Grid could not load. Try again.' },
+    it: { label:'Mostra griglia H3 di riferimento', info:'Griglia esagonale di Milano · solo riferimento', loading:'Caricamento griglia…', count:'Celle', error:'Impossibile caricare la griglia. Riprova.' }
+  };
+  return strings[lang] || strings.en;
+}
+
+function gmt458H3Available() {
+  return APP_CONFIG.referenceGridAvailable === true && !thematicEnabled();
+}
+
+function gmt458H3Refresh() {
+  if (!map) return;
+  const s = gmt458H3Reference;
+  const el = map.getContainer().querySelector('.gmt458-h3-reference');
+  if (!el) return;
+  const labels = gmt458H3Labels();
+  el.hidden = !gmt458H3Available();
+  el.querySelector('input').checked = s.enabled;
+  el.querySelector('[data-h3-label]').textContent = labels.label;
+  el.querySelector('[data-h3-status]').textContent = s.pending && s.enabled ? labels.loading :
+    s.error ? labels.error : s.enabled && s.layer ? labels.count + ': ' + s.count : labels.info;
+}
+
+function gmt458H3Control(list) {
+  if (!gmt458H3Available()) return;
+  const el = document.createElement('section');
+  el.className = 'gmt458-cluster-control gmt458-h3-reference';
+  el.innerHTML = '<label><input type="checkbox"><span data-h3-label></span></label>' +
+    '<div class="gmt458-cluster-count" data-h3-status aria-live="polite"></div>';
+  list.appendChild(el);
+  el.querySelector('input').addEventListener('change', e => {
+    gmt458H3SetEnabled(e.target.checked);
+  });
+  gmt458H3Refresh();
+}
+
+async function gmt458H3SetEnabled(enabled) {
+  const s = gmt458H3Reference;
+  if (!map) return;
+  s.enabled = Boolean(enabled && gmt458H3Available());
+  s.error = false;
+  if (!s.enabled) {
+    if (s.layer && map.hasLayer(s.layer)) map.removeLayer(s.layer);
+    gmt458H3Refresh();
+    return;
+  }
+  if (s.layer) {
+    if (!map.hasLayer(s.layer)) s.layer.addTo(map);
+    gmt458H3Refresh();
+    return;
+  }
+  if (!s.pending) {
+    s.pending = (async () => {
+      const response = await fetch('/api/reference-grid');
+      if (!response.ok) throw new Error('H3 grid unavailable');
+      const data = await response.json();
+      if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Invalid grid');
+      if (!map.getPane('gmt458H3ReferencePane')) {
+        const pane = map.createPane('gmt458H3ReferencePane');
+        pane.style.zIndex = '450';
+        pane.style.pointerEvents = 'none';
+      }
+      const pane = 'gmt458H3ReferencePane';
+      s.layer = L.geoJSON(data, {
+        pane, renderer: L.canvas({pane}), interactive: false,
+        style: {color:'#7c3aed', weight:1.1, opacity:0.8, fill:false, interactive:false}
+      });
+      s.count = s.layer.getLayers().length;
+    })();
+  }
+  gmt458H3Refresh();
+  const pending = s.pending;
+  try {
+    await pending;
+    if (s.enabled && gmt458H3Available() && !map.hasLayer(s.layer)) s.layer.addTo(map);
+  } catch (err) {
+    s.enabled = false;
+    s.error = true;
+    console.warn('[reference-grid]', err.message);
+  } finally {
+    if (s.pending === pending) s.pending = null;
+    gmt458H3Refresh();
+  }
+}
+window.addEventListener('languagechange', gmt458H3Refresh);
+
 
 
 let map = null;
